@@ -5,15 +5,24 @@
 set -euo pipefail
 
 APP_DIR=/var/www/diario-climatico
-PORTA=5009
+PORTA_ARQ=$APP_DIR/.porta   # porta escolhida fica gravada aqui (o deploy lê deste arquivo)
 DOMINIO=clima.fazboafe.com.br
 DB_NOME=diario_climatico
 DB_USER=clima
 SERVICO=diario-climatico
 
-echo "== 1/6 Conferindo porta $PORTA"
-if ss -tln | grep -q ":$PORTA "; then
-  echo "ERRO: a porta $PORTA já está em uso. Edite PORTA neste script e em /etc/systemd (ver passo 5)."; exit 1
+echo "== 1/6 Escolhendo porta"
+if [ -f "$PORTA_ARQ" ]; then
+  PORTA=$(cat "$PORTA_ARQ")
+  echo "Porta já definida anteriormente: $PORTA"
+else
+  PORTA=""
+  for p in $(seq 5010 5099); do
+    if ! ss -tln | grep -q ":$p "; then PORTA=$p; break; fi
+  done
+  [ -n "$PORTA" ] || { echo "ERRO: nenhuma porta livre entre 5010 e 5099"; exit 1; }
+  echo "$PORTA" > "$PORTA_ARQ"
+  echo "Porta livre escolhida: $PORTA"
 fi
 
 echo "== 2/6 Banco MariaDB"

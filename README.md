@@ -35,4 +35,4 @@ Para usar a API da VPS em vez de um Flask local, crie `.env.local` com
 ## Virada final
 `./venv/bin/python importar_firestore.py --substituir` (recopia tudo do Firebase) e passar a usar só clima.fazboafe.com.br.
 
-Serviço: `systemctl status diario-climatico` · Porta: 5009 · Pasta: `/var/www/diario-climatico`
+Serviço: `systemctl status diario-climatico` · Porta: ver `/var/www/diario-climatico/.porta` · Pasta: `/var/www/diario-climatico`
