@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import dayjs from "dayjs";
 import "dayjs/locale/pt-br";
 import { C } from "../utils/theme";
-import { buscarTodasLeituras, buscarTodasChuvas } from "../firebase/db";
+import { buscarTodasLeituras, buscarTodasChuvas } from "../api/db";
 
 dayjs.locale("pt-br");
 

@@ -2,9 +2,7 @@ import { useState, useEffect } from "react";
 import dayjs from "dayjs";
 import "dayjs/locale/pt-br";
 import { C, TURNOS, getTempColor } from "../utils/theme";
-import { buscarTodasLeituras, buscarTodasChuvas, salvarLeitura, deletarChuva, atualizarChuva } from "../firebase/db";
-import { db } from "../firebase/config";
-import { doc, deleteDoc } from "firebase/firestore";
+import { buscarTodasLeituras, buscarTodasChuvas, salvarLeitura, deletarChuva, atualizarChuva, deletarLeitura } from "../api/db";
 
 dayjs.locale("pt-br");
 
@@ -213,7 +211,7 @@ export default function Historico({ user }) {
   const handleDeletarLeitura = async (leitura) => {
     const tl = TURNOS.find(t=>t.key===leitura.turno)?.hora;
     if (!confirm(`Excluir ${tl} de ${dayjs(leitura.data).format("DD/MM/YYYY")}?`)) return;
-    await deleteDoc(doc(db,"leituras",`${user.uid}_${leitura.data}_${leitura.turno}`));
+    await deletarLeitura(leitura.data, leitura.turno);
     showToast("Excluído.",C.red);
     setDiaSelecionado(null);
     carregar();

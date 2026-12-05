@@ -1,16 +1,38 @@
-# React + Vite
+# Diário Climático — versão VPS (branch `vps`)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Registro de temperatura, umidade e chuva da Fazenda Boa Fé.
+Frontend React + Vite · Backend Flask + MariaDB · https://clima.fazboafe.com.br
 
-Currently, two official plugins are available:
+> O sistema antigo (Firebase, https://diario-climatico.web.app) continua na branch `main`
+> e na pasta do OneDrive, sem alterações, até a virada final.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Estrutura
+- `src/` — telas React. `src/api/db.js` fala com a API (substituiu o Firebase).
+- `public/dashboard.html` — painel executivo (lê `/api/publico/*`, sem login).
+- `backend/app.py` — API Flask. PIN validado no servidor (hash no `.env`), bloqueio após 5 erros/15 min.
+- `backend/schema.sql` — tabelas `leituras`, `chuvas`, `login_falhas`.
+- `backend/importar_firestore.py` — copia os dados do Firebase (somente leitura) para o MariaDB.
+- `deploy/setup_vps.sh` — configuração inicial na VPS (uma vez).
+- `deploy/deploy.ps1` — atualiza a VPS a partir do PC (`npm run deploy`).
 
-## React Compiler
+## Desenvolvimento local (Windows)
+```
+npm install
+npm run dev
+```
+Para usar a API da VPS em vez de um Flask local, crie `.env.local` com
+`VITE_API_TARGET=https://clima.fazboafe.com.br`.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Primeira instalação na VPS
+1. DNS: registro A `clima` → IP da VPS.
+2. No PC: `npm run deploy` (envia os arquivos).
+3. Na VPS: `bash /var/www/diario-climatico/deploy/setup_vps.sh` (pede o PIN).
+4. Na VPS: `cd /var/www/diario-climatico/backend && ./venv/bin/python importar_firestore.py`
 
-## Expanding the ESLint configuration
+## Atualizar a VPS
+`npm run deploy`
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Virada final
+`./venv/bin/python importar_firestore.py --substituir` (recopia tudo do Firebase) e passar a usar só clima.fazboafe.com.br.
+
+Serviço: `systemctl status diario-climatico` · Porta: 5009 · Pasta: `/var/www/diario-climatico`

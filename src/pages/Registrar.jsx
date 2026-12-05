@@ -3,7 +3,7 @@ import dayjs from "dayjs";
 import "dayjs/locale/pt-br";
 import { C, TURNOS } from "../utils/theme";
 import { salvarLeitura, salvarChuva, buscarChuvasDia, deletarChuva,
-         buscarTodasLeituras, buscarTodasChuvas } from "../firebase/db";
+         buscarTodasLeituras, buscarTodasChuvas } from "../api/db";
 import { exportarExcel, exportarPDF } from "../utils/exports";
 
 dayjs.locale("pt-br");

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import dayjs from "dayjs";
 import { C, TURNOS, getTempColor } from "../utils/theme";
-import { buscarTodasLeituras, buscarTodasChuvas } from "../firebase/db";
+import { buscarTodasLeituras, buscarTodasChuvas } from "../api/db";
 import { exportarPDF, exportarExcel } from "../utils/exports";
 
 export default function Relatorios({ user }) {

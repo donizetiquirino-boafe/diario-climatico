@@ -232,35 +232,18 @@ canvas{max-height:220px}
 <div class="footer">Di&aacute;rio Clim&aacute;tico &mdash; Painel Clima Boa F&eacute; &mdash; <b>Sistema Meteorol&oacute;gico</b><br><span style="font-size:10px;opacity:.6">Donizete Quirino &mdash; 04/2026</span></div>
 
 <script type="module">
-import { initializeApp }                from "https://www.gstatic.com/firebasejs/10.14.0/firebase-app.js";
-import { getFirestore, collection,
-         query, where, getDocs, orderBy } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore.js";
-
-const firebaseConfig = {
-  apiKey: "AIzaSyDQ6KC0RAvA0xaxGqCYVRX3f2QRw3FE7ZU",
-  authDomain: "diario-climatico.firebaseapp.com",
-  projectId: "diario-climatico",
-  storageBucket: "diario-climatico.firebasestorage.app",
-  messagingSenderId: "164021604639",
-  appId: "1:164021604639:web:f4363e4e1aa2a2de15602a"
-};
-
-const app = initializeApp(firebaseConfig);
-const db  = getFirestore(app);
-const OWNER_UID = "IKgOWOLPuCRMvKNur6OH4fiE9ng1";
+// Dados vindos da API da VPS (antes: Firebase)
+const buscarL = async () => { const r = await fetch("/api/publico/leituras"); if (!r.ok) throw new Error("API " + r.status); return r.json(); };
+const buscarC = async () => { const r = await fetch("/api/publico/chuvas");   if (!r.ok) throw new Error("API " + r.status); return r.json(); };
 
 async function apiQuery(start, end, limit) {
   const results = [];
-  const lSnap = await getDocs(query(collection(db,"leituras"),where("uid","==",OWNER_UID),orderBy("data","desc")));
-  for (const d of lSnap.docs) {
-    const r = d.data();
+  for (const r of await buscarL()) {
     if (start && r.data < start) continue;
     if (end   && r.data > end)   continue;
     results.push({data_registro:r.data,temp_max:r.temp_max??r.temp,temp_min:r.temp_min??r.temp,chuva_mm:0,umidade:r.umidade});
   }
-  const cSnap = await getDocs(query(collection(db,"chuvas"),where("uid","==",OWNER_UID),orderBy("data","desc")));
-  for (const d of cSnap.docs) {
-    const r = d.data();
+  for (const r of await buscarC()) {
     if (start && r.data < start) continue;
     if (end   && r.data > end)   continue;
     results.push({data_registro:r.data,temp_max:null,temp_min:null,chuva_mm:r.mm,umidade:null});
@@ -523,12 +506,7 @@ const MESES_NOMES=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho"
 let allLeituras=[], allChuvas=[];
 
 async function carregarTodos(){
-  const [lSnap,cSnap]=await Promise.all([
-    getDocs(query(collection(db,"leituras"),where("uid","==",OWNER_UID),orderBy("data","desc"))),
-    getDocs(query(collection(db,"chuvas"),where("uid","==",OWNER_UID),orderBy("data","desc")))
-  ]);
-  allLeituras=lSnap.docs.map(d=>d.data());
-  allChuvas=cSnap.docs.map(d=>d.data());
+  [allLeituras,allChuvas]=await Promise.all([buscarL(),buscarC()]);
 
   // Popular anos disponíveis
   const anos=[...new Set([...allLeituras.map(l=>l.data.substring(0,4)),...allChuvas.map(c=>c.data.substring(0,4))])].sort((a,b)=>b-a);

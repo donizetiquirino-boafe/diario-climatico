@@ -5,7 +5,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
-import { buscarTodasChuvas } from "../firebase/db";
+import { buscarTodasChuvas } from "../api/db";
 
 dayjs.locale("pt-br");
 

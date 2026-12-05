@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { C } from "./utils/theme";
 import Registrar  from "./pages/Registrar";
 import Historico  from "./pages/Historico";
@@ -6,9 +6,10 @@ import Graficos   from "./pages/Graficos";
 import Relatorios    from "./pages/Relatorios";
 import Mensal        from "./pages/Mensal";
 import Pluviometrico from "./pages/Pluviometrico";
+import { login, logout, verificarSessao } from "./api/db";
 
-const USER = { uid: "IKgOWOLPuCRMvKNur6OH4fiE9ng1", email: "donizetiquirino@gmail.com" };
-const PIN_CORRETO = "197326";
+// O PIN agora é validado no servidor (backend/app.py). uid mantido só por compatibilidade das telas.
+const USER = { uid: "local" };
 
 const TABS = [
   { key:"registrar",  label:"✏️ Registrar" },
@@ -21,18 +22,23 @@ const TABS = [
 
 function TelaPIN({ onSuccess }) {
   const [pin, setPin]     = useState("");
-  const [erro, setErro]   = useState(false);
+  const [erro, setErro]   = useState("");
   const [shake, setShake] = useState(false);
+  const [enviando, setEnviando] = useState(false);
 
-  const verificar = () => {
-    if (pin === PIN_CORRETO) {
-      sessionStorage.setItem("pin_ok", "1");
+  const verificar = async () => {
+    if (!pin || enviando) return;
+    setEnviando(true);
+    try {
+      await login(pin);
       onSuccess();
-    } else {
-      setErro(true);
+    } catch (e) {
+      setErro(e.message || "PIN incorreto. Tente novamente.");
       setShake(true);
       setPin("");
       setTimeout(() => setShake(false), 500);
+    } finally {
+      setEnviando(false);
     }
   };
 
@@ -75,7 +81,7 @@ function TelaPIN({ onSuccess }) {
           inputMode="numeric"
           maxLength={6}
           value={pin}
-          onChange={e => { setPin(e.target.value); setErro(false); }}
+          onChange={e => { setPin(e.target.value); setErro(""); }}
           onKeyDown={handleKey}
           autoFocus
           placeholder="••••••"
@@ -91,7 +97,7 @@ function TelaPIN({ onSuccess }) {
 
         {erro && (
           <p style={{ margin:"10px 0 0", color:"#f87171", fontSize:13 }}>
-            PIN incorreto. Tente novamente.
+            {erro}
           </p>
         )}
 
@@ -100,8 +106,8 @@ function TelaPIN({ onSuccess }) {
           border:"none", borderRadius:12, padding:"14px", fontSize:15,
           fontWeight:700, cursor:"pointer", fontFamily:"'Inter',sans-serif",
           transition:"opacity 0.15s",
-        }}>
-          Entrar
+        }} disabled={enviando}>
+          {enviando ? "Verificando..." : "Entrar"}
         </button>
       </div>
     </div>
@@ -110,9 +116,21 @@ function TelaPIN({ onSuccess }) {
 
 export default function App() {
   const [aba, setAba]         = useState("registrar");
-  const [autenticado, setAuth] = useState(
-    sessionStorage.getItem("pin_ok") === "1"
-  );
+  const [autenticado, setAuth] = useState(null); // null = verificando
+
+  useEffect(() => {
+    verificarSessao().then(setAuth).catch(() => setAuth(false));
+    const expirou = () => setAuth(false);
+    window.addEventListener("sessao-expirada", expirou);
+    return () => window.removeEventListener("sessao-expirada", expirou);
+  }, []);
+
+  const sair = async () => { await logout().catch(() => {}); setAuth(false); };
+
+  if (autenticado === null) {
+    return <div style={{ minHeight:"100vh", background:C.bg, color:C.textMuted, display:"flex",
+      alignItems:"center", justifyContent:"center", fontFamily:"'Inter',sans-serif" }}>Carregando...</div>;
+  }
 
   if (!autenticado) {
     return <TelaPIN onSuccess={() => setAuth(true)} />;
@@ -128,6 +146,9 @@ export default function App() {
             <div style={{ display:"flex", alignItems:"center", gap:8 }}>
               <span style={{ fontSize:22 }}>🌡</span>
               <span style={{ color:C.text, fontWeight:700, fontSize:17 }}>Diário Climático</span>
+              <button onClick={sair} style={{ marginLeft:"auto", background:"transparent", border:`1px solid ${C.border}`,
+                color:C.textMuted, borderRadius:8, padding:"4px 12px", fontSize:12, cursor:"pointer",
+                fontFamily:"'Inter',sans-serif" }}>Sair</button>
             </div>
           </div>
 

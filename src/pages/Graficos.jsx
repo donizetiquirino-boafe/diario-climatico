@@ -6,7 +6,7 @@ import {
   Legend, ResponsiveContainer
 } from "recharts";
 import { C, TURNOS, getTempColor } from "../utils/theme";
-import { buscarTodasLeituras, buscarTodasChuvas } from "../firebase/db";
+import { buscarTodasLeituras, buscarTodasChuvas } from "../api/db";
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (!active || !payload?.length) return null;
