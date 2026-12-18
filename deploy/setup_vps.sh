@@ -37,6 +37,7 @@ FLUSH PRIVILEGES;
 SQL
 fi
 mysql "$DB_NOME" < "$APP_DIR/backend/schema.sql"
+for f in "$APP_DIR"/backend/migracoes/*.sql; do mysql "$DB_NOME" < "$f"; done
 
 echo "== 3/6 Ambiente Python"
 cd "$APP_DIR/backend"
@@ -46,8 +47,6 @@ cd "$APP_DIR/backend"
 
 echo "== 4/6 Arquivo .env"
 if [ ! -f .env ]; then
-  read -rsp "Defina o PIN de acesso ao sistema: " PIN; echo
-  PIN_HASH=$(./venv/bin/python -c "import sys;from werkzeug.security import generate_password_hash as g;print(g(sys.argv[1]))" "$PIN")
   SECRET=$(python3 -c "import secrets;print(secrets.token_hex(32))")
   cat > .env <<ENV
 DB_HOST=127.0.0.1
@@ -56,7 +55,6 @@ DB_USER=$DB_USER
 DB_PASS=$DB_PASS
 DB_NAME=$DB_NOME
 SECRET_KEY=$SECRET
-PIN_HASH=$PIN_HASH
 COOKIE_SECURE=true
 ENV
   chown root:www-data .env; chmod 640 .env
@@ -114,5 +112,7 @@ certbot --nginx -d $DOMINIO --redirect --non-interactive --agree-tos -m donizeti
   echo "AVISO: certbot falhou — confira se o DNS de $DOMINIO aponta para esta VPS e rode: certbot --nginx -d $DOMINIO"
 
 echo
-echo "Pronto. Próximo passo: importar os dados do Firebase:"
+echo "Pronto. Crie o primeiro administrador:"
+echo "  cd $APP_DIR/backend && ./venv/bin/python criar_admin.py"
+echo "Depois, importe os dados do Firebase:"
 echo "  cd $APP_DIR/backend && ./venv/bin/python importar_firestore.py"

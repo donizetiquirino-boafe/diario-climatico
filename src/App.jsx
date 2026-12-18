@@ -6,10 +6,8 @@ import Graficos   from "./pages/Graficos";
 import Relatorios    from "./pages/Relatorios";
 import Mensal        from "./pages/Mensal";
 import Pluviometrico from "./pages/Pluviometrico";
-import { login, logout, verificarSessao } from "./api/db";
-
-// O PIN agora é validado no servidor (backend/app.py). uid mantido só por compatibilidade das telas.
-const USER = { uid: "local" };
+import Usuarios      from "./pages/Usuarios";
+import { login, logout, verificarSessao, alterarMinhaSenha } from "./api/db";
 
 const TABS = [
   { key:"registrar",  label:"✏️ Registrar" },
@@ -18,32 +16,36 @@ const TABS = [
   { key:"relatorios", label:"📤 Relatórios" },
   { key:"mensal",        label:"📅 Mensal"        },
   { key:"pluviometrico", label:"🌧️ Pluviométrico" },
+  { key:"usuarios",      label:"👤 Usuários", admin:true },
 ];
 
-function TelaPIN({ onSuccess }) {
-  const [pin, setPin]     = useState("");
-  const [erro, setErro]   = useState("");
-  const [shake, setShake] = useState(false);
+const campo = {
+  width:"100%", background:C.surface2, border:`2px solid ${C.border}`,
+  borderRadius:12, padding:"13px 16px", color:C.text, fontSize:15,
+  fontFamily:"'Inter',sans-serif", outline:"none", boxSizing:"border-box", transition:"border-color 0.2s",
+};
+
+function TelaLogin({ onSuccess }) {
+  const [usuario, setUsuario] = useState("");
+  const [senha, setSenha]     = useState("");
+  const [erro, setErro]       = useState("");
+  const [shake, setShake]     = useState(false);
   const [enviando, setEnviando] = useState(false);
 
-  const verificar = async () => {
-    if (!pin || enviando) return;
+  const entrar = async (e) => {
+    e.preventDefault();
+    if (!usuario || !senha || enviando) return;
     setEnviando(true);
     try {
-      await login(pin);
-      onSuccess();
-    } catch (e) {
-      setErro(e.message || "PIN incorreto. Tente novamente.");
+      onSuccess(await login(usuario.trim().toLowerCase(), senha));
+    } catch (err) {
+      setErro(err.message || "Usuário ou senha incorretos");
       setShake(true);
-      setPin("");
+      setSenha("");
       setTimeout(() => setShake(false), 500);
     } finally {
       setEnviando(false);
     }
-  };
-
-  const handleKey = (e) => {
-    if (e.key === "Enter") verificar();
   };
 
   return (
@@ -52,9 +54,9 @@ function TelaPIN({ onSuccess }) {
       alignItems:"center", justifyContent:"center",
       fontFamily:"'Inter',sans-serif", padding:16,
     }}>
-      <div style={{
+      <form onSubmit={entrar} style={{
         background:C.surface, border:`1px solid ${C.border}`,
-        borderRadius:20, padding:"40px 32px", width:"100%", maxWidth:340,
+        borderRadius:20, padding:"40px 32px", width:"100%", maxWidth:360,
         textAlign:"center",
         animation: shake ? "shake 0.4s ease" : "none",
       }}>
@@ -72,27 +74,24 @@ function TelaPIN({ onSuccess }) {
         <h2 style={{ margin:"0 0 4px", color:C.text, fontSize:20, fontWeight:800 }}>
           Diário Climático
         </h2>
-        <p style={{ margin:"0 0 28px", color:C.textMuted, fontSize:13 }}>
-          Digite o PIN para acessar
+        <p style={{ margin:"0 0 24px", color:C.textMuted, fontSize:13 }}>
+          Entre com seu usuário e senha
         </p>
 
         <input
+          value={usuario}
+          onChange={e => { setUsuario(e.target.value); setErro(""); }}
+          autoFocus autoCapitalize="none" autoCorrect="off" autoComplete="username"
+          placeholder="Usuário"
+          style={{ ...campo, marginBottom:12, borderColor: erro ? "#f87171" : C.border }}
+        />
+        <input
           type="password"
-          inputMode="numeric"
-          maxLength={6}
-          value={pin}
-          onChange={e => { setPin(e.target.value); setErro(""); }}
-          onKeyDown={handleKey}
-          autoFocus
-          placeholder="••••••"
-          style={{
-            width:"100%", background:C.surface2,
-            border:`2px solid ${erro ? "#f87171" : pin.length > 0 ? C.primary : C.border}`,
-            borderRadius:12, padding:"14px 16px", color:C.text,
-            fontSize:24, textAlign:"center", letterSpacing:8,
-            fontFamily:"'Inter',sans-serif", outline:"none",
-            boxSizing:"border-box", transition:"border-color 0.2s",
-          }}
+          value={senha}
+          onChange={e => { setSenha(e.target.value); setErro(""); }}
+          autoComplete="current-password"
+          placeholder="Senha"
+          style={{ ...campo, borderColor: erro ? "#f87171" : C.border }}
         />
 
         {erro && (
@@ -101,14 +100,51 @@ function TelaPIN({ onSuccess }) {
           </p>
         )}
 
-        <button onClick={verificar} style={{
+        <button type="submit" style={{
           marginTop:20, width:"100%", background:C.primary, color:"#fff",
           border:"none", borderRadius:12, padding:"14px", fontSize:15,
           fontWeight:700, cursor:"pointer", fontFamily:"'Inter',sans-serif",
-          transition:"opacity 0.15s",
+          opacity: enviando ? 0.7 : 1,
         }} disabled={enviando}>
-          {enviando ? "Verificando..." : "Entrar"}
+          {enviando ? "Entrando..." : "Entrar"}
         </button>
+      </form>
+    </div>
+  );
+}
+
+function ModalSenha({ onFechar }) {
+  const [atual, setAtual] = useState("");
+  const [nova, setNova]   = useState("");
+  const [nova2, setNova2] = useState("");
+  const [msg, setMsg]     = useState(null);
+
+  const salvar = async () => {
+    if (nova !== nova2) return setMsg({ cor:"#f87171", t:"As senhas não conferem." });
+    try {
+      await alterarMinhaSenha(atual, nova);
+      setMsg({ cor:C.green, t:"✓ Senha alterada!" });
+      setTimeout(onFechar, 1200);
+    } catch (e) { setMsg({ cor:"#f87171", t:e.message }); }
+  };
+
+  const inp = { ...campo, fontSize:14, padding:"10px 12px", borderWidth:1, marginBottom:10 };
+  return (
+    <div style={{ position:"fixed", inset:0, background:"#000a", zIndex:200, display:"flex",
+      alignItems:"center", justifyContent:"center", padding:16 }}>
+      <div style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:16, padding:24,
+        width:"100%", maxWidth:340, fontFamily:"'Inter',sans-serif" }}>
+        <h3 style={{ color:C.text, margin:"0 0 16px", fontSize:16 }}>🔑 Alterar minha senha</h3>
+        <input type="password" placeholder="Senha atual" value={atual} onChange={e=>setAtual(e.target.value)} style={inp} autoFocus autoComplete="current-password"/>
+        <input type="password" placeholder="Nova senha (mín. 6)" value={nova} onChange={e=>setNova(e.target.value)} style={inp} autoComplete="new-password"/>
+        <input type="password" placeholder="Repita a nova senha" value={nova2} onChange={e=>setNova2(e.target.value)} style={inp} autoComplete="new-password"/>
+        {msg && <p style={{ color:msg.cor, fontSize:13, margin:"4px 0 0" }}>{msg.t}</p>}
+        <div style={{ display:"flex", gap:10, marginTop:16 }}>
+          <button onClick={salvar} style={{ flex:1, background:C.primary, color:"#fff", border:"none", borderRadius:8,
+            padding:"11px 0", fontWeight:700, cursor:"pointer", fontFamily:"'Inter',sans-serif" }}>Salvar</button>
+          <button onClick={onFechar} style={{ flex:1, background:"transparent", color:C.textSec, border:`1px solid ${C.border}`,
+            borderRadius:8, padding:"11px 0", cursor:"pointer", fontFamily:"'Inter',sans-serif" }}>Cancelar</button>
+        </div>
       </div>
     </div>
   );
@@ -116,25 +152,30 @@ function TelaPIN({ onSuccess }) {
 
 export default function App() {
   const [aba, setAba]         = useState("registrar");
-  const [autenticado, setAuth] = useState(null); // null = verificando
+  const [usuario, setUsuario] = useState(undefined); // undefined = verificando, null = sem login
+  const [trocarSenha, setTrocarSenha] = useState(false);
 
   useEffect(() => {
-    verificarSessao().then(setAuth).catch(() => setAuth(false));
-    const expirou = () => setAuth(false);
+    verificarSessao().then(setUsuario).catch(() => setUsuario(null));
+    const expirou = () => setUsuario(null);
     window.addEventListener("sessao-expirada", expirou);
     return () => window.removeEventListener("sessao-expirada", expirou);
   }, []);
 
-  const sair = async () => { await logout().catch(() => {}); setAuth(false); };
+  const sair = async () => { await logout().catch(() => {}); setUsuario(null); setAba("registrar"); };
 
-  if (autenticado === null) {
+  if (usuario === undefined) {
     return <div style={{ minHeight:"100vh", background:C.bg, color:C.textMuted, display:"flex",
       alignItems:"center", justifyContent:"center", fontFamily:"'Inter',sans-serif" }}>Carregando...</div>;
   }
 
-  if (!autenticado) {
-    return <TelaPIN onSuccess={() => setAuth(true)} />;
+  if (!usuario) {
+    return <TelaLogin onSuccess={setUsuario} />;
   }
+
+  const isAdmin = usuario.perfil === "admin";
+  const abas = TABS.filter(t => !t.admin || isAdmin);
+  const USER = { uid: usuario.id, ...usuario };   // telas antigas usam user.uid
 
   return (
     <div style={{ minHeight:"100vh", background:C.bg, fontFamily:"'Inter',sans-serif" }}>
@@ -146,7 +187,13 @@ export default function App() {
             <div style={{ display:"flex", alignItems:"center", gap:8 }}>
               <span style={{ fontSize:22 }}>🌡</span>
               <span style={{ color:C.text, fontWeight:700, fontSize:17 }}>Diário Climático</span>
-              <button onClick={sair} style={{ marginLeft:"auto", background:"transparent", border:`1px solid ${C.border}`,
+              <span style={{ marginLeft:"auto", color:C.textSec, fontSize:12, whiteSpace:"nowrap" }}>
+                👤 {usuario.nome}{isAdmin && " ⭐"}
+              </span>
+              <button onClick={()=>setTrocarSenha(true)} title="Alterar minha senha" style={{ background:"transparent",
+                border:`1px solid ${C.border}`, color:C.textMuted, borderRadius:8, padding:"4px 10px", fontSize:12,
+                cursor:"pointer", fontFamily:"'Inter',sans-serif" }}>🔑</button>
+              <button onClick={sair} style={{ background:"transparent", border:`1px solid ${C.border}`,
                 color:C.textMuted, borderRadius:8, padding:"4px 12px", fontSize:12, cursor:"pointer",
                 fontFamily:"'Inter',sans-serif" }}>Sair</button>
             </div>
@@ -154,7 +201,7 @@ export default function App() {
 
           {/* Tabs */}
           <div style={{ display:"flex", gap:0, marginTop:8, overflowX:"auto" }}>
-            {TABS.map(t => (
+            {abas.map(t => (
               <button key={t.key} onClick={()=>setAba(t.key)} style={{
                 padding:"10px 18px", border:"none", cursor:"pointer", fontSize:13,
                 fontFamily:"'Inter',sans-serif", whiteSpace:"nowrap",
@@ -177,7 +224,10 @@ export default function App() {
         {aba === "relatorios" && <Relatorios user={USER} />}
         {aba === "mensal"        && <Mensal        user={USER} />}
         {aba === "pluviometrico" && <Pluviometrico user={USER} />}
+        {aba === "usuarios" && isAdmin && <Usuarios usuarioLogado={usuario} />}
       </div>
+
+      {trocarSenha && <ModalSenha onFechar={()=>setTrocarSenha(false)} />}
     </div>
   );
 }

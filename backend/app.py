@@ -1,5 +1,6 @@
-"""Diário Climático — API Flask + MariaDB (substitui o Firebase)."""
+"""Diário Climático — API Flask + MariaDB (substitui o Firebase). Login por usuário e senha."""
 import os
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import wraps
@@ -7,7 +8,7 @@ from functools import wraps
 import pymysql
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, session, g
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
@@ -22,7 +23,7 @@ app.config.update(
 )
 
 TURNOS = {"manha", "tarde", "noite"}
-MAX_FALHAS, JANELA_MIN = 5, 15   # 5 PINs errados em 15 min bloqueia o IP
+MAX_FALHAS, JANELA_MIN = 5, 15   # 5 senhas erradas em 15 min bloqueia o IP
 
 
 # ── banco ─────────────────────────────────────────────────────────
@@ -66,18 +67,48 @@ def num(v):
     return None if v in (None, "") else float(v)
 
 
-# ── autenticação (PIN validado no servidor) ───────────────────────
+# ── autenticação (usuário + senha) ────────────────────────────────
+PERFIS = {"admin", "operador"}
+RE_USUARIO = re.compile(r"^[a-z0-9._-]{3,40}$")
+
+
 def ip():
     return request.headers.get("X-Real-IP") or request.remote_addr
+
+
+def usuario_atual():
+    """Usuário da sessão, conferido no banco a cada requisição (desativado = sai na hora)."""
+    if "usuario" not in g:
+        uid = session.get("uid")
+        g.usuario = None
+        if uid:
+            g.usuario = q("SELECT id, usuario, nome, perfil FROM usuarios WHERE id=%s AND ativo=1", (uid,), one=True)
+            if not g.usuario:
+                session.clear()
+    return g.usuario
 
 
 def login_required(f):
     @wraps(f)
     def w(*a, **kw):
-        if not session.get("ok"):
+        if not usuario_atual():
             return jsonify(erro="não autenticado"), 401
         return f(*a, **kw)
     return w
+
+
+def admin_required(f):
+    @wraps(f)
+    @login_required
+    def w(*a, **kw):
+        if usuario_atual()["perfil"] != "admin":
+            return jsonify(erro="acesso restrito ao administrador"), 403
+        return f(*a, **kw)
+    return w
+
+
+def quem():
+    return usuario_atual()["nome"]
 
 
 @app.post("/api/login")
@@ -86,15 +117,21 @@ def login():
                (ip(), JANELA_MIN), one=True)["n"]
     if falhas >= MAX_FALHAS:
         return jsonify(erro=f"Muitas tentativas. Aguarde {JANELA_MIN} minutos."), 429
-    pin = (request.get_json(silent=True) or {}).get("pin", "")
-    if pin and check_password_hash(os.environ["PIN_HASH"], pin):
+    b = request.get_json(silent=True) or {}
+    login_ = (b.get("usuario") or "").strip().lower()
+    senha = b.get("senha") or ""
+    u = q("SELECT id, usuario, nome, perfil, senha_hash, ativo FROM usuarios WHERE usuario=%s", (login_,), one=True)
+    if u and u["ativo"] and check_password_hash(u["senha_hash"], senha):
         session.clear()
         session.permanent = True
-        session["ok"] = True
+        session["uid"] = u["id"]
         q("DELETE FROM login_falhas WHERE ip=%s", (ip(),))
-        return jsonify(ok=True)
+        q("UPDATE usuarios SET ultimo_acesso=NOW() WHERE id=%s", (u["id"],))
+        return jsonify(ok=True, usuario={k: u[k] for k in ("id", "usuario", "nome", "perfil")})
     q("INSERT INTO login_falhas (ip) VALUES (%s)", (ip(),))
-    return jsonify(erro="PIN incorreto"), 401
+    if u and not u["ativo"] and check_password_hash(u["senha_hash"], senha):
+        return jsonify(erro="Usuário desativado. Fale com o administrador."), 401
+    return jsonify(erro="Usuário ou senha incorretos"), 401
 
 
 @app.post("/api/logout")
@@ -105,11 +142,108 @@ def logout():
 
 @app.get("/api/sessao")
 def sessao():
-    return jsonify(ok=bool(session.get("ok")))
+    u = usuario_atual()
+    return jsonify(ok=bool(u), usuario=u)
+
+
+@app.put("/api/minha-senha")
+@login_required
+def minha_senha():
+    b = request.get_json() or {}
+    u = q("SELECT senha_hash FROM usuarios WHERE id=%s", (usuario_atual()["id"],), one=True)
+    if not check_password_hash(u["senha_hash"], b.get("atual") or ""):
+        return jsonify(erro="Senha atual incorreta"), 400
+    nova = b.get("nova") or ""
+    if len(nova) < 6:
+        return jsonify(erro="A nova senha precisa ter pelo menos 6 caracteres"), 400
+    q("UPDATE usuarios SET senha_hash=%s WHERE id=%s", (generate_password_hash(nova), usuario_atual()["id"]))
+    return jsonify(ok=True)
+
+
+# ── cadastro de usuários (só admin) ───────────────────────────────
+COLS_U = "id, usuario, nome, perfil, ativo, criado_em AS criadoEm, ultimo_acesso AS ultimoAcesso"
+
+
+def admins_ativos(excluir_id=None):
+    return q("SELECT COUNT(*) n FROM usuarios WHERE perfil='admin' AND ativo=1 AND id<>%s",
+             (excluir_id or 0,), one=True)["n"]
+
+
+@app.get("/api/usuarios")
+@admin_required
+def listar_usuarios():
+    rows = q(f"SELECT {COLS_U} FROM usuarios ORDER BY ativo DESC, nome")
+    return jsonify([ser(r) | {"ativo": bool(r["ativo"])} for r in rows])
+
+
+@app.post("/api/usuarios")
+@admin_required
+def criar_usuario():
+    b = request.get_json() or {}
+    login_ = (b.get("usuario") or "").strip().lower()
+    nome = (b.get("nome") or "").strip()
+    senha = b.get("senha") or ""
+    perfil = b.get("perfil") or "operador"
+    if not RE_USUARIO.match(login_):
+        return jsonify(erro="Usuário: 3 a 40 caracteres, só letras minúsculas, números, ponto, hífen ou _"), 400
+    if not nome:
+        return jsonify(erro="Informe o nome"), 400
+    if len(senha) < 6:
+        return jsonify(erro="A senha precisa ter pelo menos 6 caracteres"), 400
+    if perfil not in PERFIS:
+        return jsonify(erro="Perfil inválido"), 400
+    if q("SELECT 1 FROM usuarios WHERE usuario=%s", (login_,), one=True):
+        return jsonify(erro=f"O usuário '{login_}' já existe"), 400
+    q("INSERT INTO usuarios (usuario, nome, senha_hash, perfil) VALUES (%s,%s,%s,%s)",
+      (login_, nome, generate_password_hash(senha), perfil))
+    return jsonify(ok=True), 201
+
+
+@app.put("/api/usuarios/<int:uid>")
+@admin_required
+def editar_usuario(uid):
+    alvo = q("SELECT id, perfil, ativo FROM usuarios WHERE id=%s", (uid,), one=True)
+    if not alvo:
+        return jsonify(erro="Usuário não encontrado"), 404
+    b = request.get_json() or {}
+    nome = (b.get("nome") or "").strip()
+    perfil = b.get("perfil") or alvo["perfil"]
+    ativo = bool(b.get("ativo", alvo["ativo"]))
+    if not nome:
+        return jsonify(erro="Informe o nome"), 400
+    if perfil not in PERFIS:
+        return jsonify(erro="Perfil inválido"), 400
+    eu = uid == usuario_atual()["id"]
+    if eu and (perfil != "admin" or not ativo):
+        return jsonify(erro="Você não pode tirar seu próprio acesso de administrador nem se desativar"), 400
+    if alvo["perfil"] == "admin" and (perfil != "admin" or not ativo) and admins_ativos(uid) == 0:
+        return jsonify(erro="É preciso manter pelo menos um administrador ativo"), 400
+    senha = b.get("senha") or ""
+    if senha and len(senha) < 6:
+        return jsonify(erro="A senha precisa ter pelo menos 6 caracteres"), 400
+    q("UPDATE usuarios SET nome=%s, perfil=%s, ativo=%s WHERE id=%s", (nome, perfil, int(ativo), uid))
+    if senha:
+        q("UPDATE usuarios SET senha_hash=%s WHERE id=%s", (generate_password_hash(senha), uid))
+    return jsonify(ok=True)
+
+
+@app.delete("/api/usuarios/<int:uid>")
+@admin_required
+def excluir_usuario(uid):
+    if uid == usuario_atual()["id"]:
+        return jsonify(erro="Você não pode excluir o próprio usuário"), 400
+    alvo = q("SELECT perfil, ativo FROM usuarios WHERE id=%s", (uid,), one=True)
+    if not alvo:
+        return jsonify(erro="Usuário não encontrado"), 404
+    if alvo["perfil"] == "admin" and alvo["ativo"] and admins_ativos(uid) == 0:
+        return jsonify(erro="É preciso manter pelo menos um administrador ativo"), 400
+    q("DELETE FROM usuarios WHERE id=%s", (uid,))
+    return jsonify(ok=True)
 
 
 # ── leituras (temperatura / umidade) ──────────────────────────────
-COLS_L = "data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao, atualizado_em AS atualizadoEm"
+COLS_L = ("data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao, atualizado_em AS atualizadoEm, "
+          "criado_por AS criadoPor, alterado_por AS alteradoPor")
 
 
 @app.get("/api/leituras")
@@ -129,12 +263,13 @@ def salvar_leitura(data, turno):
     if turno not in TURNOS:
         return jsonify(erro="turno inválido"), 400
     b = request.get_json() or {}
-    q("""INSERT INTO leituras (data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao)
-         VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+    q("""INSERT INTO leituras (data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao, criado_por)
+         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
          ON DUPLICATE KEY UPDATE temp=VALUES(temp), temp_umida=VALUES(temp_umida), umidade=VALUES(umidade),
-           temp_max=VALUES(temp_max), temp_min=VALUES(temp_min), observacao=VALUES(observacao)""",
+           temp_max=VALUES(temp_max), temp_min=VALUES(temp_min), observacao=VALUES(observacao),
+           alterado_por=%s""",
       (data, turno, num(b.get("temp")), num(b.get("temp_umida")), num(b.get("umidade")),
-       num(b.get("temp_max")), num(b.get("temp_min")), b.get("observacao") or ""))
+       num(b.get("temp_max")), num(b.get("temp_min")), b.get("observacao") or "", quem(), quem()))
     return jsonify(ok=True)
 
 
@@ -146,7 +281,7 @@ def deletar_leitura(data, turno):
 
 
 # ── chuvas ────────────────────────────────────────────────────────
-COLS_C = "id, data, hora, mm, obs, criado_em AS criadoEm"
+COLS_C = "id, data, hora, mm, obs, criado_em AS criadoEm, criado_por AS criadoPor, alterado_por AS alteradoPor"
 
 
 @app.get("/api/chuvas")
@@ -166,8 +301,8 @@ def criar_chuva():
     b = request.get_json() or {}
     if not b.get("data") or num(b.get("mm")) is None:
         return jsonify(erro="data e mm são obrigatórios"), 400
-    q("INSERT INTO chuvas (data, hora, mm, obs) VALUES (%s,%s,%s,%s)",
-      (b["data"], b.get("hora") or "07:00", num(b["mm"]), b.get("obs") or ""))
+    q("INSERT INTO chuvas (data, hora, mm, obs, criado_por) VALUES (%s,%s,%s,%s,%s)",
+      (b["data"], b.get("hora") or "07:00", num(b["mm"]), b.get("obs") or "", quem()))
     return jsonify(ok=True), 201
 
 
@@ -175,8 +310,8 @@ def criar_chuva():
 @login_required
 def atualizar_chuva(cid):
     b = request.get_json() or {}
-    q("UPDATE chuvas SET hora=%s, mm=%s, obs=%s WHERE id=%s",
-      (b.get("hora"), num(b.get("mm")), b.get("obs") or "", cid))
+    q("UPDATE chuvas SET hora=%s, mm=%s, obs=%s, alterado_por=%s WHERE id=%s",
+      (b.get("hora"), num(b.get("mm")), b.get("obs") or "", quem(), cid))
     return jsonify(ok=True)
 
 
@@ -190,7 +325,10 @@ def deletar_chuva(cid):
 # ── leitura pública (dashboard.html, igual ao comportamento atual) ─
 @app.get("/api/publico/leituras")
 def pub_leituras():
-    return jsonify([ser(r) for r in q(f"SELECT {COLS_L} FROM leituras ORDER BY data DESC")])
+    # sem nomes de usuários: esta rota é pública
+    rows = q("SELECT data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao "
+             "FROM leituras ORDER BY data DESC")
+    return jsonify([ser(r) for r in rows])
 
 
 @app.get("/api/publico/chuvas")

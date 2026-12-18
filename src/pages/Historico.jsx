@@ -133,6 +133,8 @@ function ModalDia({ data, leituras, chuvas, onEditar, onDeletarLeitura, onEditar
                 {/* observação */}
                 {r.observacao ? <p style={{ margin:"6px 0 10px",fontSize:13,color:C.textMuted,fontStyle:"italic" }}>📝 Obs: {r.observacao}</p> : null}
 
+                <Autoria criado={r.criadoPor} alterado={r.alteradoPor}/>
+
                 {/* botões */}
                 <div style={{ display:"flex",gap:8,marginTop:4 }}>
                   <button onClick={()=>onEditar(r)} style={btnAcao(C.primary)}>✏️ Editar</button>
@@ -152,6 +154,7 @@ function ModalDia({ data, leituras, chuvas, onEditar, onDeletarLeitura, onEditar
                     <span style={{ color:C.purple,fontWeight:700,fontSize:15 }}>{c.mm}mm</span>
                     <span style={{ color:C.textMuted,fontSize:13,marginLeft:10 }}>🕐 {c.hora}</span>
                     {c.obs && <p style={{ margin:"2px 0 0",fontSize:12,color:C.textMuted,fontStyle:"italic" }}>{c.obs}</p>}
+                    <Autoria criado={c.criadoPor} alterado={c.alteradoPor}/>
                   </div>
                   <div style={{ display:"flex",gap:6 }}>
                     <button onClick={()=>onEditarChuva(c)} style={btnAcao(C.primary)}>✏️</button>
@@ -183,6 +186,18 @@ const Row = ({ ico, label, val, cor }) => (
 );
 
 // ── Tela principal ────────────────────────────────────────────────
+// Quem lançou / alterou (registros importados do Firebase não têm essa informação)
+function Autoria({ criado, alterado }) {
+  if (!criado && !alterado) return null;
+  return (
+    <p style={{ margin:"4px 0 6px",fontSize:11,color:C.textMuted }}>
+      {criado && <>👤 Lançado por <b style={{ color:C.textSec }}>{criado}</b></>}
+      {criado && alterado && " · "}
+      {alterado && <>✏️ Alterado por <b style={{ color:C.textSec }}>{alterado}</b></>}
+    </p>
+  );
+}
+
 export default function Historico({ user }) {
   const [leituras,      setLeituras]      = useState([]);
   const [chuvas,        setChuvas]        = useState([]);

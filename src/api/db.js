@@ -17,9 +17,16 @@ async function api(metodo, url, corpo) {
 }
 
 // ── Sessão ───────────────────────────────────────────────────────
-export const login         = (pin) => api("POST", "/api/login", { pin });
-export const logout        = ()    => api("POST", "/api/logout");
-export const verificarSessao = async () => (await api("GET", "/api/sessao")).ok;
+export const login           = async (usuario, senha) => (await api("POST", "/api/login", { usuario, senha })).usuario;
+export const logout          = ()    => api("POST", "/api/logout");
+export const verificarSessao = async () => (await api("GET", "/api/sessao")).usuario || null;
+export const alterarMinhaSenha = (atual, nova) => api("PUT", "/api/minha-senha", { atual, nova });
+
+// ── Usuários (somente admin) ─────────────────────────────────────
+export const listarUsuarios  = ()          => api("GET", "/api/usuarios");
+export const criarUsuario    = (dados)     => api("POST", "/api/usuarios", dados);
+export const editarUsuario   = (id, dados) => api("PUT", `/api/usuarios/${id}`, dados);
+export const excluirUsuario  = (id)        => api("DELETE", `/api/usuarios/${id}`);
 
 // ── Temperatura / Umidade ────────────────────────────────────────
 export const salvarLeitura = (_uid, data, turno, temp, tempUmida, umidade, tempMax = null, tempMin = null, obs = "") =>
