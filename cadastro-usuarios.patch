@@ -1,0 +1,1038 @@
+From 852922cef3cd10d86ffa93d9160c2569ebf73947 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 13:49:55 -0300
+Subject: [PATCH] =?UTF-8?q?Cadastro=20de=20usu=C3=A1rios:=20login=20por=20?=
+ =?UTF-8?q?usu=C3=A1rio=20e=20senha,=20perfis=20Admin/Operador=20e=20audit?=
+ =?UTF-8?q?oria?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- tabela usuarios + colunas criado_por/alterado_por (migracoes/002_usuarios.sql)
+- tela Usuários (só admin): criar, editar, ativar/desativar, excluir, redefinir senha
+- troca da própria senha (🔑 no cabeçalho)
+- Histórico mostra quem lançou e quem alterou
+- remove o PIN; criar_admin.py cria o primeiro admin pela VPS
+- deploy aplica as migrações automaticamente
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CqGiFpM7TpE8eoQ3sTMVjv
+---
+ README.md                          |  11 +-
+ backend/.env.example               |   3 +-
+ backend/app.py                     | 182 +++++++++++++++++++++---
+ backend/criar_admin.py             |  34 +++++
+ backend/migracoes/002_usuarios.sql |  20 +++
+ deploy/deploy.ps1                  |   2 +-
+ deploy/pos_deploy.sh               |   1 +
+ deploy/setup_vps.sh                |   8 +-
+ src/App.jsx                        | 150 +++++++++++++-------
+ src/api/db.js                      |  13 +-
+ src/pages/Historico.jsx            |  15 ++
+ src/pages/Usuarios.jsx             | 218 +++++++++++++++++++++++++++++
+ 12 files changed, 573 insertions(+), 84 deletions(-)
+ create mode 100644 backend/criar_admin.py
+ create mode 100644 backend/migracoes/002_usuarios.sql
+ create mode 100644 src/pages/Usuarios.jsx
+
+diff --git a/README.md b/README.md
+index 05bcccc..a0d6eeb 100644
+--- a/README.md
++++ b/README.md
+@@ -9,7 +9,10 @@ Frontend React + Vite · Backend Flask + MariaDB · https://clima.fazboafe.com.b
+ ## Estrutura
+ - `src/` — telas React. `src/api/db.js` fala com a API (substituiu o Firebase).
+ - `public/dashboard.html` — painel executivo (lê `/api/publico/*`, sem login).
+-- `backend/app.py` — API Flask. PIN validado no servidor (hash no `.env`), bloqueio após 5 erros/15 min.
++- `backend/app.py` — API Flask. Login por usuário e senha (perfis Admin e Operador), bloqueio após 5 erros/15 min.
++- `src/pages/Usuarios.jsx` — cadastro de usuários (só Admin). Cada leitura/chuva guarda quem lançou e quem alterou.
++- `backend/migracoes/` — alterações do banco, aplicadas automaticamente pelo deploy.
++- `backend/criar_admin.py` — cria um admin ou redefine a senha de admin pelo terminal da VPS.
+ - `backend/schema.sql` — tabelas `leituras`, `chuvas`, `login_falhas`.
+ - `backend/importar_firestore.py` — copia os dados do Firebase (somente leitura) para o MariaDB.
+ - `deploy/setup_vps.sh` — configuração inicial na VPS (uma vez).
+@@ -26,12 +29,16 @@ Para usar a API da VPS em vez de um Flask local, crie `.env.local` com
+ ## Primeira instalação na VPS
+ 1. DNS: registro A `clima` → IP da VPS.
+ 2. No PC: `npm run deploy` (envia os arquivos).
+-3. Na VPS: `bash /var/www/diario-climatico/deploy/setup_vps.sh` (pede o PIN).
++3. Na VPS: `bash /var/www/diario-climatico/deploy/setup_vps.sh`
++   e depois `cd /var/www/diario-climatico/backend && ./venv/bin/python criar_admin.py`
+ 4. Na VPS: `cd /var/www/diario-climatico/backend && ./venv/bin/python importar_firestore.py`
+ 
+ ## Atualizar a VPS
+ `npm run deploy`
+ 
++## Esqueci a senha de admin
++Na VPS: `cd /var/www/diario-climatico/backend && ./venv/bin/python criar_admin.py` (mesmo login = redefine a senha).
++
+ ## Virada final
+ `./venv/bin/python importar_firestore.py --substituir` (recopia tudo do Firebase) e passar a usar só clima.fazboafe.com.br.
+ 
+diff --git a/backend/.env.example b/backend/.env.example
+index 5e0ff3c..3995c65 100644
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -5,7 +5,6 @@ DB_USER=clima
+ DB_PASS=troque-esta-senha
+ DB_NAME=diario_climatico
+ SECRET_KEY=gere-com-python-c-import-secrets-print-secrets-token-hex-32
+-# Hash do PIN: python3 -c "from werkzeug.security import generate_password_hash as g; print(g('SEU_PIN'))"
+-PIN_HASH=
++# Usuários ficam na tabela usuarios. Primeiro admin: ./venv/bin/python criar_admin.py
+ # true em produção (HTTPS); false para testar local em http
+ COOKIE_SECURE=true
+diff --git a/backend/app.py b/backend/app.py
+index b00f335..6418abe 100644
+--- a/backend/app.py
++++ b/backend/app.py
+@@ -1,5 +1,6 @@
+-"""Diário Climático — API Flask + MariaDB (substitui o Firebase)."""
++"""Diário Climático — API Flask + MariaDB (substitui o Firebase). Login por usuário e senha."""
+ import os
++import re
+ from datetime import date, datetime, timedelta
+ from decimal import Decimal
+ from functools import wraps
+@@ -7,7 +8,7 @@ from functools import wraps
+ import pymysql
+ from dotenv import load_dotenv
+ from flask import Flask, jsonify, request, session, g
+-from werkzeug.security import check_password_hash
++from werkzeug.security import check_password_hash, generate_password_hash
+ 
+ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+ 
+@@ -22,7 +23,7 @@ app.config.update(
+ )
+ 
+ TURNOS = {"manha", "tarde", "noite"}
+-MAX_FALHAS, JANELA_MIN = 5, 15   # 5 PINs errados em 15 min bloqueia o IP
++MAX_FALHAS, JANELA_MIN = 5, 15   # 5 senhas erradas em 15 min bloqueia o IP
+ 
+ 
+ # ── banco ─────────────────────────────────────────────────────────
+@@ -66,35 +67,71 @@ def num(v):
+     return None if v in (None, "") else float(v)
+ 
+ 
+-# ── autenticação (PIN validado no servidor) ───────────────────────
++# ── autenticação (usuário + senha) ────────────────────────────────
++PERFIS = {"admin", "operador"}
++RE_USUARIO = re.compile(r"^[a-z0-9._-]{3,40}$")
++
++
+ def ip():
+     return request.headers.get("X-Real-IP") or request.remote_addr
+ 
+ 
++def usuario_atual():
++    """Usuário da sessão, conferido no banco a cada requisição (desativado = sai na hora)."""
++    if "usuario" not in g:
++        uid = session.get("uid")
++        g.usuario = None
++        if uid:
++            g.usuario = q("SELECT id, usuario, nome, perfil FROM usuarios WHERE id=%s AND ativo=1", (uid,), one=True)
++            if not g.usuario:
++                session.clear()
++    return g.usuario
++
++
+ def login_required(f):
+     @wraps(f)
+     def w(*a, **kw):
+-        if not session.get("ok"):
++        if not usuario_atual():
+             return jsonify(erro="não autenticado"), 401
+         return f(*a, **kw)
+     return w
+ 
+ 
++def admin_required(f):
++    @wraps(f)
++    @login_required
++    def w(*a, **kw):
++        if usuario_atual()["perfil"] != "admin":
++            return jsonify(erro="acesso restrito ao administrador"), 403
++        return f(*a, **kw)
++    return w
++
++
++def quem():
++    return usuario_atual()["nome"]
++
++
+ @app.post("/api/login")
+ def login():
+     falhas = q("SELECT COUNT(*) n FROM login_falhas WHERE ip=%s AND quando > NOW() - INTERVAL %s MINUTE",
+                (ip(), JANELA_MIN), one=True)["n"]
+     if falhas >= MAX_FALHAS:
+         return jsonify(erro=f"Muitas tentativas. Aguarde {JANELA_MIN} minutos."), 429
+-    pin = (request.get_json(silent=True) or {}).get("pin", "")
+-    if pin and check_password_hash(os.environ["PIN_HASH"], pin):
++    b = request.get_json(silent=True) or {}
++    login_ = (b.get("usuario") or "").strip().lower()
++    senha = b.get("senha") or ""
++    u = q("SELECT id, usuario, nome, perfil, senha_hash, ativo FROM usuarios WHERE usuario=%s", (login_,), one=True)
++    if u and u["ativo"] and check_password_hash(u["senha_hash"], senha):
+         session.clear()
+         session.permanent = True
+-        session["ok"] = True
++        session["uid"] = u["id"]
+         q("DELETE FROM login_falhas WHERE ip=%s", (ip(),))
+-        return jsonify(ok=True)
++        q("UPDATE usuarios SET ultimo_acesso=NOW() WHERE id=%s", (u["id"],))
++        return jsonify(ok=True, usuario={k: u[k] for k in ("id", "usuario", "nome", "perfil")})
+     q("INSERT INTO login_falhas (ip) VALUES (%s)", (ip(),))
+-    return jsonify(erro="PIN incorreto"), 401
++    if u and not u["ativo"] and check_password_hash(u["senha_hash"], senha):
++        return jsonify(erro="Usuário desativado. Fale com o administrador."), 401
++    return jsonify(erro="Usuário ou senha incorretos"), 401
+ 
+ 
+ @app.post("/api/logout")
+@@ -105,11 +142,108 @@ def logout():
+ 
+ @app.get("/api/sessao")
+ def sessao():
+-    return jsonify(ok=bool(session.get("ok")))
++    u = usuario_atual()
++    return jsonify(ok=bool(u), usuario=u)
++
++
++@app.put("/api/minha-senha")
++@login_required
++def minha_senha():
++    b = request.get_json() or {}
++    u = q("SELECT senha_hash FROM usuarios WHERE id=%s", (usuario_atual()["id"],), one=True)
++    if not check_password_hash(u["senha_hash"], b.get("atual") or ""):
++        return jsonify(erro="Senha atual incorreta"), 400
++    nova = b.get("nova") or ""
++    if len(nova) < 6:
++        return jsonify(erro="A nova senha precisa ter pelo menos 6 caracteres"), 400
++    q("UPDATE usuarios SET senha_hash=%s WHERE id=%s", (generate_password_hash(nova), usuario_atual()["id"]))
++    return jsonify(ok=True)
++
++
++# ── cadastro de usuários (só admin) ───────────────────────────────
++COLS_U = "id, usuario, nome, perfil, ativo, criado_em AS criadoEm, ultimo_acesso AS ultimoAcesso"
++
++
++def admins_ativos(excluir_id=None):
++    return q("SELECT COUNT(*) n FROM usuarios WHERE perfil='admin' AND ativo=1 AND id<>%s",
++             (excluir_id or 0,), one=True)["n"]
++
++
++@app.get("/api/usuarios")
++@admin_required
++def listar_usuarios():
++    rows = q(f"SELECT {COLS_U} FROM usuarios ORDER BY ativo DESC, nome")
++    return jsonify([ser(r) | {"ativo": bool(r["ativo"])} for r in rows])
++
++
++@app.post("/api/usuarios")
++@admin_required
++def criar_usuario():
++    b = request.get_json() or {}
++    login_ = (b.get("usuario") or "").strip().lower()
++    nome = (b.get("nome") or "").strip()
++    senha = b.get("senha") or ""
++    perfil = b.get("perfil") or "operador"
++    if not RE_USUARIO.match(login_):
++        return jsonify(erro="Usuário: 3 a 40 caracteres, só letras minúsculas, números, ponto, hífen ou _"), 400
++    if not nome:
++        return jsonify(erro="Informe o nome"), 400
++    if len(senha) < 6:
++        return jsonify(erro="A senha precisa ter pelo menos 6 caracteres"), 400
++    if perfil not in PERFIS:
++        return jsonify(erro="Perfil inválido"), 400
++    if q("SELECT 1 FROM usuarios WHERE usuario=%s", (login_,), one=True):
++        return jsonify(erro=f"O usuário '{login_}' já existe"), 400
++    q("INSERT INTO usuarios (usuario, nome, senha_hash, perfil) VALUES (%s,%s,%s,%s)",
++      (login_, nome, generate_password_hash(senha), perfil))
++    return jsonify(ok=True), 201
++
++
++@app.put("/api/usuarios/<int:uid>")
++@admin_required
++def editar_usuario(uid):
++    alvo = q("SELECT id, perfil, ativo FROM usuarios WHERE id=%s", (uid,), one=True)
++    if not alvo:
++        return jsonify(erro="Usuário não encontrado"), 404
++    b = request.get_json() or {}
++    nome = (b.get("nome") or "").strip()
++    perfil = b.get("perfil") or alvo["perfil"]
++    ativo = bool(b.get("ativo", alvo["ativo"]))
++    if not nome:
++        return jsonify(erro="Informe o nome"), 400
++    if perfil not in PERFIS:
++        return jsonify(erro="Perfil inválido"), 400
++    eu = uid == usuario_atual()["id"]
++    if eu and (perfil != "admin" or not ativo):
++        return jsonify(erro="Você não pode tirar seu próprio acesso de administrador nem se desativar"), 400
++    if alvo["perfil"] == "admin" and (perfil != "admin" or not ativo) and admins_ativos(uid) == 0:
++        return jsonify(erro="É preciso manter pelo menos um administrador ativo"), 400
++    senha = b.get("senha") or ""
++    if senha and len(senha) < 6:
++        return jsonify(erro="A senha precisa ter pelo menos 6 caracteres"), 400
++    q("UPDATE usuarios SET nome=%s, perfil=%s, ativo=%s WHERE id=%s", (nome, perfil, int(ativo), uid))
++    if senha:
++        q("UPDATE usuarios SET senha_hash=%s WHERE id=%s", (generate_password_hash(senha), uid))
++    return jsonify(ok=True)
++
++
++@app.delete("/api/usuarios/<int:uid>")
++@admin_required
++def excluir_usuario(uid):
++    if uid == usuario_atual()["id"]:
++        return jsonify(erro="Você não pode excluir o próprio usuário"), 400
++    alvo = q("SELECT perfil, ativo FROM usuarios WHERE id=%s", (uid,), one=True)
++    if not alvo:
++        return jsonify(erro="Usuário não encontrado"), 404
++    if alvo["perfil"] == "admin" and alvo["ativo"] and admins_ativos(uid) == 0:
++        return jsonify(erro="É preciso manter pelo menos um administrador ativo"), 400
++    q("DELETE FROM usuarios WHERE id=%s", (uid,))
++    return jsonify(ok=True)
+ 
+ 
+ # ── leituras (temperatura / umidade) ──────────────────────────────
+-COLS_L = "data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao, atualizado_em AS atualizadoEm"
++COLS_L = ("data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao, atualizado_em AS atualizadoEm, "
++          "criado_por AS criadoPor, alterado_por AS alteradoPor")
+ 
+ 
+ @app.get("/api/leituras")
+@@ -129,12 +263,13 @@ def salvar_leitura(data, turno):
+     if turno not in TURNOS:
+         return jsonify(erro="turno inválido"), 400
+     b = request.get_json() or {}
+-    q("""INSERT INTO leituras (data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao)
+-         VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
++    q("""INSERT INTO leituras (data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao, criado_por)
++         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+          ON DUPLICATE KEY UPDATE temp=VALUES(temp), temp_umida=VALUES(temp_umida), umidade=VALUES(umidade),
+-           temp_max=VALUES(temp_max), temp_min=VALUES(temp_min), observacao=VALUES(observacao)""",
++           temp_max=VALUES(temp_max), temp_min=VALUES(temp_min), observacao=VALUES(observacao),
++           alterado_por=%s""",
+       (data, turno, num(b.get("temp")), num(b.get("temp_umida")), num(b.get("umidade")),
+-       num(b.get("temp_max")), num(b.get("temp_min")), b.get("observacao") or ""))
++       num(b.get("temp_max")), num(b.get("temp_min")), b.get("observacao") or "", quem(), quem()))
+     return jsonify(ok=True)
+ 
+ 
+@@ -146,7 +281,7 @@ def deletar_leitura(data, turno):
+ 
+ 
+ # ── chuvas ────────────────────────────────────────────────────────
+-COLS_C = "id, data, hora, mm, obs, criado_em AS criadoEm"
++COLS_C = "id, data, hora, mm, obs, criado_em AS criadoEm, criado_por AS criadoPor, alterado_por AS alteradoPor"
+ 
+ 
+ @app.get("/api/chuvas")
+@@ -166,8 +301,8 @@ def criar_chuva():
+     b = request.get_json() or {}
+     if not b.get("data") or num(b.get("mm")) is None:
+         return jsonify(erro="data e mm são obrigatórios"), 400
+-    q("INSERT INTO chuvas (data, hora, mm, obs) VALUES (%s,%s,%s,%s)",
+-      (b["data"], b.get("hora") or "07:00", num(b["mm"]), b.get("obs") or ""))
++    q("INSERT INTO chuvas (data, hora, mm, obs, criado_por) VALUES (%s,%s,%s,%s,%s)",
++      (b["data"], b.get("hora") or "07:00", num(b["mm"]), b.get("obs") or "", quem()))
+     return jsonify(ok=True), 201
+ 
+ 
+@@ -175,8 +310,8 @@ def criar_chuva():
+ @login_required
+ def atualizar_chuva(cid):
+     b = request.get_json() or {}
+-    q("UPDATE chuvas SET hora=%s, mm=%s, obs=%s WHERE id=%s",
+-      (b.get("hora"), num(b.get("mm")), b.get("obs") or "", cid))
++    q("UPDATE chuvas SET hora=%s, mm=%s, obs=%s, alterado_por=%s WHERE id=%s",
++      (b.get("hora"), num(b.get("mm")), b.get("obs") or "", quem(), cid))
+     return jsonify(ok=True)
+ 
+ 
+@@ -190,7 +325,10 @@ def deletar_chuva(cid):
+ # ── leitura pública (dashboard.html, igual ao comportamento atual) ─
+ @app.get("/api/publico/leituras")
+ def pub_leituras():
+-    return jsonify([ser(r) for r in q(f"SELECT {COLS_L} FROM leituras ORDER BY data DESC")])
++    # sem nomes de usuários: esta rota é pública
++    rows = q("SELECT data, turno, temp, temp_umida, umidade, temp_max, temp_min, observacao "
++             "FROM leituras ORDER BY data DESC")
++    return jsonify([ser(r) for r in rows])
+ 
+ 
+ @app.get("/api/publico/chuvas")
+diff --git a/backend/criar_admin.py b/backend/criar_admin.py
+new file mode 100644
+index 0000000..0cb5fd7
+--- /dev/null
++++ b/backend/criar_admin.py
+@@ -0,0 +1,34 @@
++"""Cria (ou redefine a senha de) um usuário ADMIN pelo terminal da VPS.
++
++    cd /var/www/diario-climatico/backend && ./venv/bin/python criar_admin.py
++
++Use para criar o primeiro admin ou se esquecer a senha de admin.
++"""
++import getpass
++import os
++
++import pymysql
++from dotenv import load_dotenv
++from werkzeug.security import generate_password_hash
++
++load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
++
++usuario = input("Usuário (login): ").strip().lower()
++nome = input("Nome: ").strip() or usuario
++senha = getpass.getpass("Senha: ")
++if len(senha) < 6:
++    raise SystemExit("A senha precisa ter pelo menos 6 caracteres.")
++if senha != getpass.getpass("Repita a senha: "):
++    raise SystemExit("As senhas não conferem.")
++
++conn = pymysql.connect(host=os.getenv("DB_HOST", "127.0.0.1"), port=int(os.getenv("DB_PORT", 3306)),
++                       user=os.environ["DB_USER"], password=os.environ["DB_PASS"],
++                       database=os.environ["DB_NAME"], charset="utf8mb4", autocommit=True)
++with conn.cursor() as cur:
++    cur.execute("""INSERT INTO usuarios (usuario, nome, senha_hash, perfil, ativo)
++                   VALUES (%s,%s,%s,'admin',1)
++                   ON DUPLICATE KEY UPDATE nome=VALUES(nome), senha_hash=VALUES(senha_hash),
++                     perfil='admin', ativo=1""",
++                (usuario, nome, generate_password_hash(senha)))
++conn.close()
++print(f"Admin '{usuario}' pronto.")
+diff --git a/backend/migracoes/002_usuarios.sql b/backend/migracoes/002_usuarios.sql
+new file mode 100644
+index 0000000..38ddde1
+--- /dev/null
++++ b/backend/migracoes/002_usuarios.sql
+@@ -0,0 +1,20 @@
++-- 002: cadastro de usuários + auditoria (quem lançou / quem alterou)
++CREATE TABLE IF NOT EXISTS usuarios (
++  id            INT AUTO_INCREMENT PRIMARY KEY,
++  usuario       VARCHAR(40)  NOT NULL,
++  nome          VARCHAR(100) NOT NULL,
++  senha_hash    VARCHAR(255) NOT NULL,
++  perfil        ENUM('admin','operador') NOT NULL DEFAULT 'operador',
++  ativo         TINYINT(1)   NOT NULL DEFAULT 1,
++  criado_em     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  ultimo_acesso DATETIME     NULL,
++  UNIQUE KEY uk_usuario (usuario)
++) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
++
++ALTER TABLE leituras
++  ADD COLUMN IF NOT EXISTS criado_por   VARCHAR(100) NULL,
++  ADD COLUMN IF NOT EXISTS alterado_por VARCHAR(100) NULL;
++
++ALTER TABLE chuvas
++  ADD COLUMN IF NOT EXISTS criado_por   VARCHAR(100) NULL,
++  ADD COLUMN IF NOT EXISTS alterado_por VARCHAR(100) NULL;
+diff --git a/deploy/deploy.ps1 b/deploy/deploy.ps1
+index 71cdb94..3763435 100644
+--- a/deploy/deploy.ps1
++++ b/deploy/deploy.ps1
+@@ -11,7 +11,7 @@ if ($LASTEXITCODE -ne 0) { throw "Build falhou" }
+ 
+ Write-Host "== Empacotando" -ForegroundColor Cyan
+ if (Test-Path clima_deploy.tgz) { Remove-Item clima_deploy.tgz }
+-tar -czf clima_deploy.tgz dist backend/app.py backend/importar_firestore.py backend/requirements.txt backend/schema.sql backend/.env.example deploy/setup_vps.sh deploy/pos_deploy.sh
++tar -czf clima_deploy.tgz dist backend/app.py backend/importar_firestore.py backend/requirements.txt backend/schema.sql backend/migracoes backend/criar_admin.py backend/.env.example deploy/setup_vps.sh deploy/pos_deploy.sh
+ 
+ Write-Host "== Enviando para $Vps" -ForegroundColor Cyan
+ scp clima_deploy.tgz "${Vps}:/tmp/clima_deploy.tgz"
+diff --git a/deploy/pos_deploy.sh b/deploy/pos_deploy.sh
+index 6a59f02..e6e3411 100644
+--- a/deploy/pos_deploy.sh
++++ b/deploy/pos_deploy.sh
+@@ -3,6 +3,7 @@
+ set -e
+ cd /var/www/diario-climatico
+ if systemctl list-unit-files | grep -q '^diario-climatico.service'; then
++  for f in backend/migracoes/*.sql; do mysql diario_climatico < "$f"; done   # migrações (idempotentes)
+   ./backend/venv/bin/pip install -q -r backend/requirements.txt
+   systemctl restart diario-climatico && sleep 2
+   curl -fsS http://127.0.0.1:$(cat .porta)/api/saude && echo "  <- API OK"
+diff --git a/deploy/setup_vps.sh b/deploy/setup_vps.sh
+index e769375..90b1439 100644
+--- a/deploy/setup_vps.sh
++++ b/deploy/setup_vps.sh
+@@ -37,6 +37,7 @@ FLUSH PRIVILEGES;
+ SQL
+ fi
+ mysql "$DB_NOME" < "$APP_DIR/backend/schema.sql"
++for f in "$APP_DIR"/backend/migracoes/*.sql; do mysql "$DB_NOME" < "$f"; done
+ 
+ echo "== 3/6 Ambiente Python"
+ cd "$APP_DIR/backend"
+@@ -46,8 +47,6 @@ cd "$APP_DIR/backend"
+ 
+ echo "== 4/6 Arquivo .env"
+ if [ ! -f .env ]; then
+-  read -rsp "Defina o PIN de acesso ao sistema: " PIN; echo
+-  PIN_HASH=$(./venv/bin/python -c "import sys;from werkzeug.security import generate_password_hash as g;print(g(sys.argv[1]))" "$PIN")
+   SECRET=$(python3 -c "import secrets;print(secrets.token_hex(32))")
+   cat > .env <<ENV
+ DB_HOST=127.0.0.1
+@@ -56,7 +55,6 @@ DB_USER=$DB_USER
+ DB_PASS=$DB_PASS
+ DB_NAME=$DB_NOME
+ SECRET_KEY=$SECRET
+-PIN_HASH=$PIN_HASH
+ COOKIE_SECURE=true
+ ENV
+   chown root:www-data .env; chmod 640 .env
+@@ -114,5 +112,7 @@ certbot --nginx -d $DOMINIO --redirect --non-interactive --agree-tos -m donizeti
+   echo "AVISO: certbot falhou — confira se o DNS de $DOMINIO aponta para esta VPS e rode: certbot --nginx -d $DOMINIO"
+ 
+ echo
+-echo "Pronto. Próximo passo: importar os dados do Firebase:"
++echo "Pronto. Crie o primeiro administrador:"
++echo "  cd $APP_DIR/backend && ./venv/bin/python criar_admin.py"
++echo "Depois, importe os dados do Firebase:"
+ echo "  cd $APP_DIR/backend && ./venv/bin/python importar_firestore.py"
+diff --git a/src/App.jsx b/src/App.jsx
+index 92900fb..79b3bce 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -6,10 +6,8 @@ import Graficos   from "./pages/Graficos";
+ import Relatorios    from "./pages/Relatorios";
+ import Mensal        from "./pages/Mensal";
+ import Pluviometrico from "./pages/Pluviometrico";
+-import { login, logout, verificarSessao } from "./api/db";
+-
+-// O PIN agora é validado no servidor (backend/app.py). uid mantido só por compatibilidade das telas.
+-const USER = { uid: "local" };
++import Usuarios      from "./pages/Usuarios";
++import { login, logout, verificarSessao, alterarMinhaSenha } from "./api/db";
+ 
+ const TABS = [
+   { key:"registrar",  label:"✏️ Registrar" },
+@@ -18,43 +16,47 @@ const TABS = [
+   { key:"relatorios", label:"📤 Relatórios" },
+   { key:"mensal",        label:"📅 Mensal"        },
+   { key:"pluviometrico", label:"🌧️ Pluviométrico" },
++  { key:"usuarios",      label:"👤 Usuários", admin:true },
+ ];
+ 
+-function TelaPIN({ onSuccess }) {
+-  const [pin, setPin]     = useState("");
+-  const [erro, setErro]   = useState("");
+-  const [shake, setShake] = useState(false);
++const campo = {
++  width:"100%", background:C.surface2, border:`2px solid ${C.border}`,
++  borderRadius:12, padding:"13px 16px", color:C.text, fontSize:15,
++  fontFamily:"'Inter',sans-serif", outline:"none", boxSizing:"border-box", transition:"border-color 0.2s",
++};
++
++function TelaLogin({ onSuccess }) {
++  const [usuario, setUsuario] = useState("");
++  const [senha, setSenha]     = useState("");
++  const [erro, setErro]       = useState("");
++  const [shake, setShake]     = useState(false);
+   const [enviando, setEnviando] = useState(false);
+ 
+-  const verificar = async () => {
+-    if (!pin || enviando) return;
++  const entrar = async (e) => {
++    e.preventDefault();
++    if (!usuario || !senha || enviando) return;
+     setEnviando(true);
+     try {
+-      await login(pin);
+-      onSuccess();
+-    } catch (e) {
+-      setErro(e.message || "PIN incorreto. Tente novamente.");
++      onSuccess(await login(usuario.trim().toLowerCase(), senha));
++    } catch (err) {
++      setErro(err.message || "Usuário ou senha incorretos");
+       setShake(true);
+-      setPin("");
++      setSenha("");
+       setTimeout(() => setShake(false), 500);
+     } finally {
+       setEnviando(false);
+     }
+   };
+ 
+-  const handleKey = (e) => {
+-    if (e.key === "Enter") verificar();
+-  };
+-
+   return (
+     <div style={{
+       minHeight:"100vh", background:C.bg, display:"flex",
+       alignItems:"center", justifyContent:"center",
+       fontFamily:"'Inter',sans-serif", padding:16,
+     }}>
+-      <div style={{
++      <form onSubmit={entrar} style={{
+         background:C.surface, border:`1px solid ${C.border}`,
+-        borderRadius:20, padding:"40px 32px", width:"100%", maxWidth:340,
++        borderRadius:20, padding:"40px 32px", width:"100%", maxWidth:360,
+         textAlign:"center",
+         animation: shake ? "shake 0.4s ease" : "none",
+       }}>
+@@ -72,27 +74,24 @@ function TelaPIN({ onSuccess }) {
+         <h2 style={{ margin:"0 0 4px", color:C.text, fontSize:20, fontWeight:800 }}>
+           Diário Climático
+         </h2>
+-        <p style={{ margin:"0 0 28px", color:C.textMuted, fontSize:13 }}>
+-          Digite o PIN para acessar
++        <p style={{ margin:"0 0 24px", color:C.textMuted, fontSize:13 }}>
++          Entre com seu usuário e senha
+         </p>
+ 
++        <input
++          value={usuario}
++          onChange={e => { setUsuario(e.target.value); setErro(""); }}
++          autoFocus autoCapitalize="none" autoCorrect="off" autoComplete="username"
++          placeholder="Usuário"
++          style={{ ...campo, marginBottom:12, borderColor: erro ? "#f87171" : C.border }}
++        />
+         <input
+           type="password"
+-          inputMode="numeric"
+-          maxLength={6}
+-          value={pin}
+-          onChange={e => { setPin(e.target.value); setErro(""); }}
+-          onKeyDown={handleKey}
+-          autoFocus
+-          placeholder="••••••"
+-          style={{
+-            width:"100%", background:C.surface2,
+-            border:`2px solid ${erro ? "#f87171" : pin.length > 0 ? C.primary : C.border}`,
+-            borderRadius:12, padding:"14px 16px", color:C.text,
+-            fontSize:24, textAlign:"center", letterSpacing:8,
+-            fontFamily:"'Inter',sans-serif", outline:"none",
+-            boxSizing:"border-box", transition:"border-color 0.2s",
+-          }}
++          value={senha}
++          onChange={e => { setSenha(e.target.value); setErro(""); }}
++          autoComplete="current-password"
++          placeholder="Senha"
++          style={{ ...campo, borderColor: erro ? "#f87171" : C.border }}
+         />
+ 
+         {erro && (
+@@ -101,14 +100,51 @@ function TelaPIN({ onSuccess }) {
+           </p>
+         )}
+ 
+-        <button onClick={verificar} style={{
++        <button type="submit" style={{
+           marginTop:20, width:"100%", background:C.primary, color:"#fff",
+           border:"none", borderRadius:12, padding:"14px", fontSize:15,
+           fontWeight:700, cursor:"pointer", fontFamily:"'Inter',sans-serif",
+-          transition:"opacity 0.15s",
++          opacity: enviando ? 0.7 : 1,
+         }} disabled={enviando}>
+-          {enviando ? "Verificando..." : "Entrar"}
++          {enviando ? "Entrando..." : "Entrar"}
+         </button>
++      </form>
++    </div>
++  );
++}
++
++function ModalSenha({ onFechar }) {
++  const [atual, setAtual] = useState("");
++  const [nova, setNova]   = useState("");
++  const [nova2, setNova2] = useState("");
++  const [msg, setMsg]     = useState(null);
++
++  const salvar = async () => {
++    if (nova !== nova2) return setMsg({ cor:"#f87171", t:"As senhas não conferem." });
++    try {
++      await alterarMinhaSenha(atual, nova);
++      setMsg({ cor:C.green, t:"✓ Senha alterada!" });
++      setTimeout(onFechar, 1200);
++    } catch (e) { setMsg({ cor:"#f87171", t:e.message }); }
++  };
++
++  const inp = { ...campo, fontSize:14, padding:"10px 12px", borderWidth:1, marginBottom:10 };
++  return (
++    <div style={{ position:"fixed", inset:0, background:"#000a", zIndex:200, display:"flex",
++      alignItems:"center", justifyContent:"center", padding:16 }}>
++      <div style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:16, padding:24,
++        width:"100%", maxWidth:340, fontFamily:"'Inter',sans-serif" }}>
++        <h3 style={{ color:C.text, margin:"0 0 16px", fontSize:16 }}>🔑 Alterar minha senha</h3>
++        <input type="password" placeholder="Senha atual" value={atual} onChange={e=>setAtual(e.target.value)} style={inp} autoFocus autoComplete="current-password"/>
++        <input type="password" placeholder="Nova senha (mín. 6)" value={nova} onChange={e=>setNova(e.target.value)} style={inp} autoComplete="new-password"/>
++        <input type="password" placeholder="Repita a nova senha" value={nova2} onChange={e=>setNova2(e.target.value)} style={inp} autoComplete="new-password"/>
++        {msg && <p style={{ color:msg.cor, fontSize:13, margin:"4px 0 0" }}>{msg.t}</p>}
++        <div style={{ display:"flex", gap:10, marginTop:16 }}>
++          <button onClick={salvar} style={{ flex:1, background:C.primary, color:"#fff", border:"none", borderRadius:8,
++            padding:"11px 0", fontWeight:700, cursor:"pointer", fontFamily:"'Inter',sans-serif" }}>Salvar</button>
++          <button onClick={onFechar} style={{ flex:1, background:"transparent", color:C.textSec, border:`1px solid ${C.border}`,
++            borderRadius:8, padding:"11px 0", cursor:"pointer", fontFamily:"'Inter',sans-serif" }}>Cancelar</button>
++        </div>
+       </div>
+     </div>
+   );
+@@ -116,26 +152,31 @@ function TelaPIN({ onSuccess }) {
+ 
+ export default function App() {
+   const [aba, setAba]         = useState("registrar");
+-  const [autenticado, setAuth] = useState(null); // null = verificando
++  const [usuario, setUsuario] = useState(undefined); // undefined = verificando, null = sem login
++  const [trocarSenha, setTrocarSenha] = useState(false);
+ 
+   useEffect(() => {
+-    verificarSessao().then(setAuth).catch(() => setAuth(false));
+-    const expirou = () => setAuth(false);
++    verificarSessao().then(setUsuario).catch(() => setUsuario(null));
++    const expirou = () => setUsuario(null);
+     window.addEventListener("sessao-expirada", expirou);
+     return () => window.removeEventListener("sessao-expirada", expirou);
+   }, []);
+ 
+-  const sair = async () => { await logout().catch(() => {}); setAuth(false); };
++  const sair = async () => { await logout().catch(() => {}); setUsuario(null); setAba("registrar"); };
+ 
+-  if (autenticado === null) {
++  if (usuario === undefined) {
+     return <div style={{ minHeight:"100vh", background:C.bg, color:C.textMuted, display:"flex",
+       alignItems:"center", justifyContent:"center", fontFamily:"'Inter',sans-serif" }}>Carregando...</div>;
+   }
+ 
+-  if (!autenticado) {
+-    return <TelaPIN onSuccess={() => setAuth(true)} />;
++  if (!usuario) {
++    return <TelaLogin onSuccess={setUsuario} />;
+   }
+ 
++  const isAdmin = usuario.perfil === "admin";
++  const abas = TABS.filter(t => !t.admin || isAdmin);
++  const USER = { uid: usuario.id, ...usuario };   // telas antigas usam user.uid
++
+   return (
+     <div style={{ minHeight:"100vh", background:C.bg, fontFamily:"'Inter',sans-serif" }}>
+ 
+@@ -146,7 +187,13 @@ export default function App() {
+             <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+               <span style={{ fontSize:22 }}>🌡</span>
+               <span style={{ color:C.text, fontWeight:700, fontSize:17 }}>Diário Climático</span>
+-              <button onClick={sair} style={{ marginLeft:"auto", background:"transparent", border:`1px solid ${C.border}`,
++              <span style={{ marginLeft:"auto", color:C.textSec, fontSize:12, whiteSpace:"nowrap" }}>
++                👤 {usuario.nome}{isAdmin && " ⭐"}
++              </span>
++              <button onClick={()=>setTrocarSenha(true)} title="Alterar minha senha" style={{ background:"transparent",
++                border:`1px solid ${C.border}`, color:C.textMuted, borderRadius:8, padding:"4px 10px", fontSize:12,
++                cursor:"pointer", fontFamily:"'Inter',sans-serif" }}>🔑</button>
++              <button onClick={sair} style={{ background:"transparent", border:`1px solid ${C.border}`,
+                 color:C.textMuted, borderRadius:8, padding:"4px 12px", fontSize:12, cursor:"pointer",
+                 fontFamily:"'Inter',sans-serif" }}>Sair</button>
+             </div>
+@@ -154,7 +201,7 @@ export default function App() {
+ 
+           {/* Tabs */}
+           <div style={{ display:"flex", gap:0, marginTop:8, overflowX:"auto" }}>
+-            {TABS.map(t => (
++            {abas.map(t => (
+               <button key={t.key} onClick={()=>setAba(t.key)} style={{
+                 padding:"10px 18px", border:"none", cursor:"pointer", fontSize:13,
+                 fontFamily:"'Inter',sans-serif", whiteSpace:"nowrap",
+@@ -177,7 +224,10 @@ export default function App() {
+         {aba === "relatorios" && <Relatorios user={USER} />}
+         {aba === "mensal"        && <Mensal        user={USER} />}
+         {aba === "pluviometrico" && <Pluviometrico user={USER} />}
++        {aba === "usuarios" && isAdmin && <Usuarios usuarioLogado={usuario} />}
+       </div>
++
++      {trocarSenha && <ModalSenha onFechar={()=>setTrocarSenha(false)} />}
+     </div>
+   );
+ }
+diff --git a/src/api/db.js b/src/api/db.js
+index 2eb5e84..c10f440 100644
+--- a/src/api/db.js
++++ b/src/api/db.js
+@@ -17,9 +17,16 @@ async function api(metodo, url, corpo) {
+ }
+ 
+ // ── Sessão ───────────────────────────────────────────────────────
+-export const login         = (pin) => api("POST", "/api/login", { pin });
+-export const logout        = ()    => api("POST", "/api/logout");
+-export const verificarSessao = async () => (await api("GET", "/api/sessao")).ok;
++export const login           = async (usuario, senha) => (await api("POST", "/api/login", { usuario, senha })).usuario;
++export const logout          = ()    => api("POST", "/api/logout");
++export const verificarSessao = async () => (await api("GET", "/api/sessao")).usuario || null;
++export const alterarMinhaSenha = (atual, nova) => api("PUT", "/api/minha-senha", { atual, nova });
++
++// ── Usuários (somente admin) ─────────────────────────────────────
++export const listarUsuarios  = ()          => api("GET", "/api/usuarios");
++export const criarUsuario    = (dados)     => api("POST", "/api/usuarios", dados);
++export const editarUsuario   = (id, dados) => api("PUT", `/api/usuarios/${id}`, dados);
++export const excluirUsuario  = (id)        => api("DELETE", `/api/usuarios/${id}`);
+ 
+ // ── Temperatura / Umidade ────────────────────────────────────────
+ export const salvarLeitura = (_uid, data, turno, temp, tempUmida, umidade, tempMax = null, tempMin = null, obs = "") =>
+diff --git a/src/pages/Historico.jsx b/src/pages/Historico.jsx
+index 071ee62..e0369cc 100644
+--- a/src/pages/Historico.jsx
++++ b/src/pages/Historico.jsx
+@@ -133,6 +133,8 @@ function ModalDia({ data, leituras, chuvas, onEditar, onDeletarLeitura, onEditar
+                 {/* observação */}
+                 {r.observacao ? <p style={{ margin:"6px 0 10px",fontSize:13,color:C.textMuted,fontStyle:"italic" }}>📝 Obs: {r.observacao}</p> : null}
+ 
++                <Autoria criado={r.criadoPor} alterado={r.alteradoPor}/>
++
+                 {/* botões */}
+                 <div style={{ display:"flex",gap:8,marginTop:4 }}>
+                   <button onClick={()=>onEditar(r)} style={btnAcao(C.primary)}>✏️ Editar</button>
+@@ -152,6 +154,7 @@ function ModalDia({ data, leituras, chuvas, onEditar, onDeletarLeitura, onEditar
+                     <span style={{ color:C.purple,fontWeight:700,fontSize:15 }}>{c.mm}mm</span>
+                     <span style={{ color:C.textMuted,fontSize:13,marginLeft:10 }}>🕐 {c.hora}</span>
+                     {c.obs && <p style={{ margin:"2px 0 0",fontSize:12,color:C.textMuted,fontStyle:"italic" }}>{c.obs}</p>}
++                    <Autoria criado={c.criadoPor} alterado={c.alteradoPor}/>
+                   </div>
+                   <div style={{ display:"flex",gap:6 }}>
+                     <button onClick={()=>onEditarChuva(c)} style={btnAcao(C.primary)}>✏️</button>
+@@ -183,6 +186,18 @@ const Row = ({ ico, label, val, cor }) => (
+ );
+ 
+ // ── Tela principal ────────────────────────────────────────────────
++// Quem lançou / alterou (registros importados do Firebase não têm essa informação)
++function Autoria({ criado, alterado }) {
++  if (!criado && !alterado) return null;
++  return (
++    <p style={{ margin:"4px 0 6px",fontSize:11,color:C.textMuted }}>
++      {criado && <>👤 Lançado por <b style={{ color:C.textSec }}>{criado}</b></>}
++      {criado && alterado && " · "}
++      {alterado && <>✏️ Alterado por <b style={{ color:C.textSec }}>{alterado}</b></>}
++    </p>
++  );
++}
++
+ export default function Historico({ user }) {
+   const [leituras,      setLeituras]      = useState([]);
+   const [chuvas,        setChuvas]        = useState([]);
+diff --git a/src/pages/Usuarios.jsx b/src/pages/Usuarios.jsx
+new file mode 100644
+index 0000000..93daa2c
+--- /dev/null
++++ b/src/pages/Usuarios.jsx
+@@ -0,0 +1,218 @@
++import { useState, useEffect } from "react";
++import dayjs from "dayjs";
++import { C } from "../utils/theme";
++import { listarUsuarios, criarUsuario, editarUsuario, excluirUsuario } from "../api/db";
++
++const F = "'Inter',sans-serif";
++
++const inp = {
++  width: "100%", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 8,
++  padding: "10px 12px", color: C.text, fontSize: 14, fontFamily: F, outline: "none", boxSizing: "border-box",
++};
++const lbl = { display: "block", color: C.textSec, fontSize: 12, marginBottom: 4, fontWeight: 600 };
++const btn = (bg, extra = {}) => ({
++  background: bg, color: "#fff", border: "none", borderRadius: 7, padding: "6px 12px",
++  fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: F, whiteSpace: "nowrap", ...extra,
++});
++const th = { padding: "10px 12px", textAlign: "left", fontSize: 12, fontWeight: 700, color: "#fff", whiteSpace: "nowrap" };
++const td = { padding: "10px 12px", fontSize: 13, color: C.text, borderTop: `1px solid ${C.border}`, whiteSpace: "nowrap" };
++
++function Badge({ cor, children }) {
++  return (
++    <span style={{ background: cor + "22", color: cor, border: `1px solid ${cor}55`, borderRadius: 20,
++      padding: "2px 10px", fontSize: 11, fontWeight: 700 }}>{children}</span>
++  );
++}
++
++function ModalUsuario({ usuario, onFechar, onSalvo }) {
++  const novo = !usuario;
++  const [login, setLogin]   = useState(usuario?.usuario ?? "");
++  const [nome, setNome]     = useState(usuario?.nome ?? "");
++  const [perfil, setPerfil] = useState(usuario?.perfil ?? "operador");
++  const [senha, setSenha]   = useState("");
++  const [senha2, setSenha2] = useState("");
++  const [erro, setErro]     = useState("");
++  const [salvando, setSalvando] = useState(false);
++
++  const salvar = async () => {
++    setErro("");
++    if (novo && !senha) return setErro("Informe a senha.");
++    if (senha !== senha2) return setErro("As senhas não conferem.");
++    setSalvando(true);
++    try {
++      if (novo) await criarUsuario({ usuario: login.trim().toLowerCase(), nome: nome.trim(), perfil, senha });
++      else await editarUsuario(usuario.id, { nome: nome.trim(), perfil, ativo: usuario.ativo, senha });
++      onSalvo(novo ? "✓ Usuário criado!" : "✓ Usuário atualizado!");
++    } catch (e) {
++      setErro(e.message);
++    } finally {
++      setSalvando(false);
++    }
++  };
++
++  return (
++    <div style={{ position: "fixed", inset: 0, background: "#000a", zIndex: 200, display: "flex",
++      alignItems: "center", justifyContent: "center", padding: 16 }}>
++      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16, padding: 24,
++        width: "100%", maxWidth: 400, fontFamily: F }}>
++        <h3 style={{ color: C.text, margin: "0 0 18px", fontSize: 16 }}>
++          {novo ? "➕ Novo usuário" : `✏️ Editar · ${usuario.usuario}`}
++        </h3>
++
++        <div style={{ display: "grid", gap: 12 }}>
++          <div>
++            <label style={lbl}>Usuário (login)</label>
++            <input value={login} onChange={e => setLogin(e.target.value.toLowerCase().replace(/\s/g, ""))}
++              disabled={!novo} placeholder="ex.: carlos" autoFocus={novo}
++              style={{ ...inp, opacity: novo ? 1 : 0.6 }} />
++            {novo && <small style={{ color: C.textMuted, fontSize: 11 }}>
++              Letras minúsculas, números, ponto, hífen ou _. Não pode ser alterado depois.</small>}
++          </div>
++          <div>
++            <label style={lbl}>Nome</label>
++            <input value={nome} onChange={e => setNome(e.target.value)} placeholder="ex.: CARLOS CEZAR" style={inp} />
++          </div>
++          <div>
++            <label style={lbl}>Perfil</label>
++            <select value={perfil} onChange={e => setPerfil(e.target.value)} style={inp}>
++              <option value="operador">Operador — registra, edita e consulta</option>
++              <option value="admin">Administrador — tudo + gerenciar usuários</option>
++            </select>
++          </div>
++          <div>
++            <label style={lbl}>{novo ? "Senha" : "Nova senha (deixe em branco para manter)"}</label>
++            <input type="password" value={senha} onChange={e => setSenha(e.target.value)}
++              placeholder="mínimo 6 caracteres" style={inp} autoComplete="new-password" />
++          </div>
++          {(novo || senha) && (
++            <div>
++              <label style={lbl}>Repita a senha</label>
++              <input type="password" value={senha2} onChange={e => setSenha2(e.target.value)} style={inp}
++                autoComplete="new-password" />
++            </div>
++          )}
++        </div>
++
++        {erro && <p style={{ color: C.red, fontSize: 13, margin: "14px 0 0" }}>{erro}</p>}
++
++        <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
++          <button onClick={salvar} disabled={salvando}
++            style={btn(C.primary, { flex: 1, padding: "11px 0", fontSize: 14, opacity: salvando ? 0.6 : 1 })}>
++            {salvando ? "Salvando..." : "💾 Salvar"}
++          </button>
++          <button onClick={onFechar}
++            style={btn("transparent", { flex: 1, padding: "11px 0", fontSize: 14, color: C.textSec, border: `1px solid ${C.border}` })}>
++            Cancelar
++          </button>
++        </div>
++      </div>
++    </div>
++  );
++}
++
++export default function Usuarios({ usuarioLogado }) {
++  const [lista, setLista]     = useState([]);
++  const [loading, setLoading] = useState(true);
++  const [modal, setModal]     = useState(null); // null | "novo" | objeto usuário
++  const [toast, setToast]     = useState(null);
++
++  const showToast = (msg, cor = C.green) => { setToast({ msg, cor }); setTimeout(() => setToast(null), 2800); };
++
++  const carregar = async () => {
++    try { setLista(await listarUsuarios()); }
++    catch (e) { showToast(e.message, C.red); }
++    finally { setLoading(false); }
++  };
++
++  useEffect(() => { carregar(); }, []);
++
++  const alternarAtivo = async (u) => {
++    const acao = u.ativo ? "Desativar" : "Ativar";
++    if (!confirm(`${acao} o usuário ${u.nome}?`)) return;
++    try {
++      await editarUsuario(u.id, { nome: u.nome, perfil: u.perfil, ativo: !u.ativo });
++      showToast(u.ativo ? "Usuário desativado." : "✓ Usuário ativado!", u.ativo ? C.yellow : C.green);
++      carregar();
++    } catch (e) { showToast(e.message, C.red); }
++  };
++
++  const excluir = async (u) => {
++    if (!confirm(`Excluir definitivamente o usuário ${u.nome}?\n\nOs registros lançados por ele continuam no sistema.`)) return;
++    try { await excluirUsuario(u.id); showToast("Usuário excluído.", C.red); carregar(); }
++    catch (e) { showToast(e.message, C.red); }
++  };
++
++  return (
++    <div style={{ padding: 16, fontFamily: F }}>
++      {toast && (
++        <div style={{ position: "fixed", top: 16, right: 16, background: toast.cor, color: "#020817", zIndex: 300,
++          padding: "10px 18px", borderRadius: 10, fontWeight: 700, fontSize: 13 }}>{toast.msg}</div>
++      )}
++
++      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16, padding: 20 }}>
++        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
++          <h2 style={{ color: C.text, fontSize: 17, margin: 0 }}>👤 Gerenciar Usuários</h2>
++          <button onClick={() => setModal("novo")} style={btn(C.primary, { marginLeft: "auto", padding: "9px 16px", fontSize: 13 })}>
++            ➕ Novo Usuário
++          </button>
++        </div>
++
++        {loading ? (
++          <p style={{ color: C.textMuted, textAlign: "center", padding: 30 }}>Carregando...</p>
++        ) : (
++          <div style={{ overflowX: "auto", borderRadius: 10, border: `1px solid ${C.border}` }}>
++            <table style={{ width: "100%", borderCollapse: "collapse" }}>
++              <thead>
++                <tr style={{ background: "#0c4a6e" }}>
++                  <th style={th}>Usuário</th>
++                  <th style={th}>Nome</th>
++                  <th style={th}>Perfil</th>
++                  <th style={th}>Status</th>
++                  <th style={th}>Último acesso</th>
++                  <th style={{ ...th, textAlign: "center" }}>Ações</th>
++                </tr>
++              </thead>
++              <tbody>
++                {lista.map(u => {
++                  const eu = u.id === usuarioLogado.id;
++                  return (
++                    <tr key={u.id} style={{ opacity: u.ativo ? 1 : 0.55 }}>
++                      <td style={{ ...td, fontWeight: 700 }}>{u.usuario}</td>
++                      <td style={td}>{u.nome}{eu && <span style={{ color: C.textMuted, fontSize: 11 }}> (você)</span>}</td>
++                      <td style={td}>
++                        {u.perfil === "admin" ? <Badge cor={C.yellow}>⭐ Admin</Badge> : <Badge cor={C.blue}>Operador</Badge>}
++                      </td>
++                      <td style={td}>{u.ativo ? <Badge cor={C.green}>Ativo</Badge> : <Badge cor={C.red}>Inativo</Badge>}</td>
++                      <td style={{ ...td, color: C.textSec }}>
++                        {u.ultimoAcesso ? dayjs(u.ultimoAcesso).format("DD/MM/YYYY HH:mm") : "—"}
++                      </td>
++                      <td style={{ ...td, textAlign: "center" }}>
++                        <div style={{ display: "inline-flex", gap: 6 }}>
++                          <button onClick={() => setModal(u)} style={btn("#2563eb")}>✏️ Editar</button>
++                          {!eu && (
++                            <button onClick={() => alternarAtivo(u)} style={btn(u.ativo ? "#ea580c" : "#16a34a")}>
++                              {u.ativo ? "⏸ Desativar" : "▶ Ativar"}
++                            </button>
++                          )}
++                          {!eu && <button onClick={() => excluir(u)} title="Excluir" style={btn("#dc2626")}>🗑</button>}
++                        </div>
++                      </td>
++                    </tr>
++                  );
++                })}
++              </tbody>
++            </table>
++          </div>
++        )}
++      </div>
++
++      {modal && (
++        <ModalUsuario
++          usuario={modal === "novo" ? null : modal}
++          onFechar={() => setModal(null)}
++          onSalvo={(msg) => { setModal(null); showToast(msg); carregar(); }}
++        />
++      )}
++    </div>
++  );
++}
+-- 
+2.43.0
+

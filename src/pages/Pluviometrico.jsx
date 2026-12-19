@@ -6,6 +6,7 @@ import {
   Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
 import { buscarTodasChuvas } from "../api/db";
+import { exportarPluviometricoExcel } from "../utils/excelPluviometrico";
 
 dayjs.locale("pt-br");
 
@@ -83,6 +84,7 @@ export default function Pluviometrico({ user }) {
   const [ano,       setAno]      = useState(hoje.year());
   const [agora,     setAgora]    = useState(dayjs());
   const printRef    = useRef(null);
+  const [exportando, setExportando] = useState(false);
 
   // Atualiza relógio a cada minuto
   useEffect(() => {
@@ -166,6 +168,18 @@ export default function Pluviometrico({ user }) {
     win.document.close();
     win.focus();
     setTimeout(() => { win.print(); win.close(); }, 600);
+  };
+
+  // ── Exportar Excel (uma aba por ano) ───────────────────────────
+  const exportarExcel = async () => {
+    setExportando(true);
+    try {
+      await exportarPluviometricoExcel(chuvas, MEDIA_HIST);
+    } catch (e) {
+      alert("Não foi possível gerar o Excel: " + (e?.message || e));
+    } finally {
+      setExportando(false);
+    }
   };
 
   // ── Render ─────────────────────────────────────────────────────
@@ -313,8 +327,18 @@ export default function Pluviometrico({ user }) {
 
       </div>{/* fim printRef */}
 
-      {/* Botão imprimir (fora da área de impressão) */}
-      <div style={{marginTop:20, textAlign:"right"}} className="no-print-btn">
+      {/* Botões (fora da área de impressão) */}
+      <div style={{marginTop:20, display:"flex", justifyContent:"flex-end", gap:10}} className="no-print-btn">
+        <button onClick={exportarExcel} disabled={loading || exportando || !chuvas.length} style={{
+          background:"#1d6f42", color:"#fff",
+          border:"none", borderRadius:8,
+          padding:"10px 24px", fontSize:14, fontWeight:700,
+          cursor: (loading || exportando || !chuvas.length) ? "not-allowed" : "pointer",
+          opacity: (loading || exportando || !chuvas.length) ? 0.6 : 1,
+          display:"inline-flex", alignItems:"center", gap:8,
+        }}>
+          📊 {exportando ? "Gerando..." : "Exportar Excel"}
+        </button>
         <button onClick={imprimir} style={{
           background:"#1a3a6e", color:"#fff",
           border:"none", borderRadius:8,
