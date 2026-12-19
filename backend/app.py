@@ -341,6 +341,7 @@ def deletar_chuva(cid):
 
 # ── envio mensal por e-mail (só admin) ────────────────────────────
 import relatorio_mensal as rel  # noqa: E402
+import whatsapp  # noqa: E402
 
 RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -355,6 +356,8 @@ def relatorio_email():
     ano, mes = rel.mes_anterior(hoje)
     return jsonify(
         destinatarios=cfg["destinatarios"], ativo=cfg["ativo"], avisoAtivo=cfg["aviso_ativo"],
+        whatsappAtivo=cfg["whatsapp_ativo"], whatsappDestinos=whatsapp.destinos(cfg),
+        zapiConfigurado=whatsapp.configurado(),
         smtpConfigurado=rel.smtp_configurado(),
         proximoEnvio=rel.proximo_envio().strftime("%Y-%m-%d"), horaEnvio=rel.HORA_ENVIO,
         mesAnterior=f"{ano}-{mes:02d}",
@@ -372,9 +375,15 @@ def salvar_relatorio_email():
         return jsonify(erro=f"E-mail inválido: {', '.join(invalidos)}"), 400
     if not dest:
         return jsonify(erro="Informe pelo menos um destinatário"), 400
+    wa = [whatsapp.limpar_numero(n) for n in (b.get("whatsappDestinos") or [])]
+    wa_inv = [n for n in wa if not re.match(r"^55\d{10,11}$", n)]
+    if wa_inv:
+        return jsonify(erro=f"Número de WhatsApp inválido: {', '.join(wa_inv)} (use DDD + número)"), 400
     for chave, valor in (("email_destinatarios", ", ".join(dict.fromkeys(dest))),
                          ("email_ativo", "1" if b.get("ativo", True) else "0"),
-                         ("aviso_ativo", "1" if b.get("avisoAtivo", True) else "0")):
+                         ("aviso_ativo", "1" if b.get("avisoAtivo", True) else "0"),
+                         ("whatsapp_ativo", "1" if b.get("whatsappAtivo", True) else "0"),
+                         ("whatsapp_destinos", ", ".join(dict.fromkeys(wa)))):
         q("INSERT INTO config (chave, valor, atualizado_por) VALUES (%s,%s,%s) "
           "ON DUPLICATE KEY UPDATE valor=VALUES(valor), atualizado_por=VALUES(atualizado_por)",
           (chave, valor, quem()))
@@ -391,6 +400,18 @@ def enviar_relatorio_email():
     ano, mes = map(int, mes_ref.split("-"))
     ok, msg = rel.executar_envio(db(), ano, mes, origem="manual", por=quem())
     return (jsonify(ok=True, mensagem=msg), 200) if ok else (jsonify(erro=msg), 500)
+
+
+@app.post("/api/relatorio-email/whatsapp-teste")
+@admin_required
+def whatsapp_teste():
+    lista = whatsapp.destinos(rel.ler_config(db()))
+    try:
+        whatsapp.enviar(lista, "🌧️ *Diário Climático — Fazenda Boa Fé*\nTeste de envio pelo WhatsApp. "
+                               "A partir de agora os avisos de chuva chegam por aqui.")
+        return jsonify(ok=True, mensagem=f"Teste enviado para {', '.join(lista)}")
+    except Exception as e:
+        return jsonify(erro=str(e)), 500
 
 
 # ── leitura pública (dashboard.html, igual ao comportamento atual) ─

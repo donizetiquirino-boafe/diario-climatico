@@ -30,8 +30,8 @@ export const excluirUsuario  = (id)        => api("DELETE", `/api/usuarios/${id}
 
 // ── E-mail mensal (somente admin) ────────────────────────────────
 export const buscarConfigEmail = ()                       => api("GET", "/api/relatorio-email");
-export const salvarConfigEmail = (destinatarios, ativo, avisoAtivo) =>
-  api("PUT", "/api/relatorio-email", { destinatarios, ativo, avisoAtivo });
+export const salvarConfigEmail = (dados)                   => api("PUT", "/api/relatorio-email", dados);
+export const testarWhatsapp     = ()                        => api("POST", "/api/relatorio-email/whatsapp-teste");
 export const enviarRelatorioAgora = (mes)                 => api("POST", "/api/relatorio-email/enviar", { mes });
 
 // ── Temperatura / Umidade ────────────────────────────────────────

@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import dayjs from "dayjs";
 import "dayjs/locale/pt-br";
 import { C } from "../utils/theme";
-import { buscarConfigEmail, salvarConfigEmail, enviarRelatorioAgora } from "../api/db";
+import { buscarConfigEmail, salvarConfigEmail, enviarRelatorioAgora, testarWhatsapp } from "../api/db";
 
 dayjs.locale("pt-br");
 
@@ -38,6 +38,10 @@ export default function EmailMensal() {
   const [dest, setDest]       = useState([]);
   const [ativo, setAtivo]     = useState(true);
   const [avisoAtivo, setAvisoAtivo] = useState(true);
+  const [waAtivo, setWaAtivo] = useState(true);
+  const [waDest, setWaDest]   = useState([]);
+  const [novoWa, setNovoWa]   = useState("");
+  const [testandoWa, setTestandoWa] = useState(false);
   const [novo, setNovo]       = useState("");
   const [mesEnvio, setMesEnvio] = useState("");
   const [msg, setMsg]         = useState(null);
@@ -51,6 +55,8 @@ export default function EmailMensal() {
       setDest(r.destinatarios);
       setAtivo(r.ativo);
       setAvisoAtivo(r.avisoAtivo);
+      setWaAtivo(r.whatsappAtivo);
+      setWaDest(r.whatsappDestinos);
       setMesEnvio(m => m || r.mesAnterior);
     } catch (e) {
       setMsg({ cor: VERMELHO, t: e.message });
@@ -59,7 +65,35 @@ export default function EmailMensal() {
   useEffect(() => { carregar(); }, []);
 
   const alterado = cfg && (ativo !== cfg.ativo || avisoAtivo !== cfg.avisoAtivo
-    || dest.join(",") !== cfg.destinatarios.join(","));
+    || dest.join(",") !== cfg.destinatarios.join(",")
+    || waAtivo !== cfg.whatsappAtivo || waDest.join(",") !== cfg.whatsappDestinos.join(","));
+
+  const fmtFone = (n) => {
+    const m = String(n).match(/^55(\d{2})(\d{4,5})(\d{4})$/);
+    return m ? `(${m[1]}) ${m[2]}-${m[3]}` : n;
+  };
+  const adicionarWa = () => {
+    let d = novoWa.replace(/\D/g, "");
+    if (!d) return;
+    if (d.length === 10 || d.length === 11) d = "55" + d;
+    if (!/^55\d{10,11}$/.test(d)) return setMsg({ cor: VERMELHO, t: `Número inválido: ${novoWa} (use DDD + número)` });
+    if (!waDest.includes(d)) setWaDest([...waDest, d]);
+    setNovoWa("");
+    setMsg(null);
+  };
+  const testarWa = async () => {
+    if (alterado) return setMsg({ cor: VERMELHO, t: "Salve as alterações antes de testar." });
+    setTestandoWa(true);
+    setMsg(null);
+    try {
+      const r = await testarWhatsapp();
+      setMsg({ cor: C.green, t: `✓ ${r.mensagem}` });
+    } catch (e) {
+      setMsg({ cor: VERMELHO, t: `Falha no WhatsApp: ${e.message}` });
+    } finally {
+      setTestandoWa(false);
+    }
+  };
 
   const adicionar = () => {
     const e = novo.trim().toLowerCase();
@@ -74,7 +108,7 @@ export default function EmailMensal() {
     setSalvando(true);
     setMsg(null);
     try {
-      await salvarConfigEmail(dest, ativo, avisoAtivo);
+      await salvarConfigEmail({ destinatarios: dest, ativo, avisoAtivo, whatsappAtivo: waAtivo, whatsappDestinos: waDest });
       setMsg({ cor: C.green, t: "✓ Configuração salva!" });
       await carregar();
     } catch (e) {
@@ -176,6 +210,46 @@ export default function EmailMensal() {
               cursor: !alterado || salvando ? "default" : "pointer" })}>
             {salvando ? "Salvando..." : "💾 Salvar"}</button>
         </div>
+      </div>
+
+      {/* WhatsApp */}
+      <div style={card}>
+        <h3 style={titulo}>💬 WhatsApp</h3>
+        <p style={sub}>Os avisos de chuva e o resumo do fechamento mensal também saem pelo WhatsApp.
+          A planilha continua indo só por e-mail.</p>
+        {!cfg.zapiConfigurado && (
+          <div style={{ marginBottom: 12 }}><Badge cor={VERMELHO}>⚠ WhatsApp (Z-API) não configurado na VPS</Badge></div>
+        )}
+        <label style={{ display: "flex", alignItems: "center", gap: 8, color: C.text, fontSize: 14, cursor: "pointer",
+          marginBottom: 14 }}>
+          <input type="checkbox" checked={waAtivo} onChange={e => setWaAtivo(e.target.checked)}
+            style={{ width: 18, height: 18, cursor: "pointer" }} />
+          Enviar também pelo WhatsApp
+        </label>
+        <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
+          {waDest.map(n => (
+            <div key={n} style={{ display: "flex", alignItems: "center", gap: 10, background: C.surface2,
+              border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 12px" }}>
+              <span style={{ color: C.text, fontSize: 14, flex: 1 }}>📱 {fmtFone(n)}</span>
+              <button onClick={() => setWaDest(waDest.filter(x => x !== n))}
+                style={btn("transparent", { color: VERMELHO, border: `1px solid ${VERMELHO}55`, padding: "4px 10px" })}>
+                Remover</button>
+            </div>
+          ))}
+          {!waDest.length && <div style={{ color: C.textMuted, fontSize: 13 }}>Nenhum número.</div>}
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input value={novoWa} onChange={e => setNovoWa(e.target.value)} placeholder="(34) 99999-8888"
+            onKeyDown={e => e.key === "Enter" && adicionarWa()} inputMode="tel"
+            style={{ ...inp, flex: 1, minWidth: 180 }} />
+          <button onClick={adicionarWa} style={btn(C.surface2, { color: C.text, border: `1px solid ${C.border}` })}>
+            ➕ Adicionar</button>
+          <button onClick={testarWa} disabled={testandoWa || !cfg.zapiConfigurado || !waDest.length}
+            style={btn("#25d366", { opacity: testandoWa || !cfg.zapiConfigurado || !waDest.length ? 0.5 : 1 })}>
+            {testandoWa ? "Enviando..." : "📲 Enviar teste"}</button>
+        </div>
+        <small style={{ display: "block", color: C.textMuted, fontSize: 11.5, marginTop: 8 }}>
+          Depois de adicionar ou remover números, clique em 💾 Salvar (no quadro de destinatários).</small>
       </div>
 
       {/* Enviar agora */}

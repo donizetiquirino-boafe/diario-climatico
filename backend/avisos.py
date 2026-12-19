@@ -8,30 +8,39 @@ Uso na VPS (pasta backend):
   ./venv/bin/python avisos.py            # modo cron
   ./venv/bin/python avisos.py --agora    # envia o que estiver pendente sem esperar
 
-Canais: hoje só e-mail. Para o WhatsApp no futuro, basta criar canal_whatsapp() e incluir em CANAIS.
+Canais: e-mail e WhatsApp (Z-API Omni, ver whatsapp.py). Se um canal falhar e o outro der certo,
+o aviso conta como enviado (o erro fica no histórico); se todos falharem, tenta de novo depois.
 """
 import argparse
 from datetime import datetime
 from decimal import Decimal
 
 import relatorio_mensal as rel
+import whatsapp
 
 ESPERA_MIN = 5          # espera 5 min sem alteração nova (junta lançamento + correção num aviso só)
 PAUSA_ERRO_MIN = 30     # depois de uma falha, tenta de novo só após 30 min
 URL = "https://clima.fazboafe.com.br"
 
 
-# ── canais de envio ───────────────────────────────────────────────
-def canal_email(cfg, assunto, html, texto):
+# ── canais de envio (devolvem False quando o canal está desligado) ──
+def canal_email(cfg, assunto, html, texto, texto_wa):
     if not cfg["destinatarios"]:
         raise RuntimeError("Nenhum destinatário configurado")
     if not rel.smtp_configurado():
         raise RuntimeError("SMTP não configurado no backend/.env")
     rel.enviar_email(cfg["destinatarios"], assunto, html, texto)
+    return True
 
 
-# Futuro: def canal_whatsapp(cfg, assunto, html, texto): ... (usa o `texto`)
-CANAIS = [("e-mail", canal_email)]
+def canal_whatsapp(cfg, assunto, html, texto, texto_wa):
+    if not cfg["whatsapp_ativo"] or not whatsapp.configurado():
+        return False
+    whatsapp.enviar(whatsapp.destinos(cfg), texto_wa)
+    return True
+
+
+CANAIS = [("e-mail", canal_email), ("WhatsApp", canal_whatsapp)]
 
 
 # ── montagem da mensagem ──────────────────────────────────────────
@@ -124,7 +133,20 @@ def montar(conn, eventos):
              + "\n".join(f"{ic} {txt}" for ic, txt in (descrever(e) for e in eventos))
              + f"\n\nTotal de {nome_mes}: {_f(total)} mm ({pct:.0f}% da média {periodo} de {_f(media)} mm)"
              + f"\nAcumulado de {ano}: {_f(acum)} mm\n{URL}")
-    return f"{ano}-{mes:02d}", assunto, html, texto
+
+    # WhatsApp: texto curto com *negrito*
+    dias_wa = {}
+    for r in regs:
+        dias_wa[r["data"]] = dias_wa.get(r["data"], 0) + float(r["mm"])
+    datas_marcadas = {e["data"] for e in eventos if e["acao"] != "excluido"}
+    lista_wa = "\n".join(f"{d.strftime('%d/%m')} — {'*' if d in datas_marcadas else ''}{_f(v)} mm"
+                         f"{'*' if d in datas_marcadas else ''}" for d, v in sorted(dias_wa.items()))
+    texto_wa = (f"🌧️ *Chuva — Fazenda Boa Fé*\n"
+                + "\n".join(f"{ic} {txt}" for ic, txt in (descrever(e) for e in eventos))
+                + f"\n\n📅 *{nome_mes.capitalize()}/{ano}*\n{lista_wa or 'Nenhuma chuva no mês.'}\n\n"
+                + f"*Total: {_f(total)} mm* ({pct:.0f}% da média {periodo}: {_f(media)} mm)\n"
+                + f"Acumulado {ano}: {_f(acum)} mm\n{URL[8:]}")
+    return f"{ano}-{mes:02d}", assunto, html, texto, texto_wa
 
 
 # ── processamento ─────────────────────────────────────────────────
@@ -152,21 +174,26 @@ def processar(conn, agora=False):
         for k in ("mm", "mm_antes"):
             if isinstance(e.get(k), Decimal):
                 e[k] = float(e[k])
-    mes_ref, assunto, html, texto = montar(conn, eventos)
-    resumo = "; ".join(t for _, t in (descrever(e) for e in eventos))[:900]
-    erros = []
+    mes_ref, assunto, html, texto, texto_wa = montar(conn, eventos)
+    resumo = "; ".join(t for _, t in (descrever(e) for e in eventos))
+    enviados, erros = [], []
     for nome, canal in CANAIS:
         try:
-            canal(cfg, assunto, html, texto)
+            if canal(cfg, assunto, html, texto, texto_wa):
+                enviados.append(nome)
         except Exception as ex:
             erros.append(f"{nome}: {ex}")
-    status = "erro" if erros else "ok"
+    status = "ok" if enviados else "erro"
+    detalhe = (f"[{' + '.join(enviados)}] {resumo}" if enviados else "") + \
+              (f" · falhou: {'; '.join(erros)}" if erros else "")
+    para = ", ".join(cfg["destinatarios"] + [f"WhatsApp {n}" for n in whatsapp.destinos(cfg)
+                                             if "WhatsApp" in enviados or any(e.startswith("WhatsApp") for e in erros)])
     rel.q(conn, "INSERT INTO envios_relatorio (mes_ref, destinatarios, status, detalhe, origem) "
-                "VALUES (%s,%s,%s,%s,'aviso')",
-          (mes_ref, ", ".join(cfg["destinatarios"]), status, ("; ".join(erros) if erros else resumo)[:1000]))
-    if not erros:
+                "VALUES (%s,%s,%s,%s,'aviso')", (mes_ref, para, status, detalhe.strip(" ·")[:1000]))
+    if enviados:
         marcar()
-    return f"{mes_ref}: {'OK' if not erros else 'ERRO'} — {'; '.join(erros) if erros else assunto}"
+    return f"{mes_ref}: {status.upper()} — enviados: {', '.join(enviados) or 'nenhum'}" + \
+           (f" | falhas: {'; '.join(erros)}" if erros else "")
 
 
 if __name__ == "__main__":

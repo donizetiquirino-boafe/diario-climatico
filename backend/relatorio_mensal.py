@@ -10,6 +10,7 @@ O e-mail sai pela conta SMTP configurada no backend/.env (SMTP_HOST, SMTP_PORT, 
 import argparse
 import io
 import os
+import re
 import smtplib
 import ssl
 import sys
@@ -61,8 +62,11 @@ def ler_config(conn):
     rows = q(conn, "SELECT chave, valor FROM config")
     cfg = {r["chave"]: r["valor"] for r in rows}
     dest = [e.strip() for e in (cfg.get("email_destinatarios") or "").replace(";", ",").split(",") if e.strip()]
+    wa = [re.sub(r"\D", "", x) for x in (cfg.get("whatsapp_destinos") or "").replace(";", ",").split(",")]
     return {"destinatarios": dest, "ativo": cfg.get("email_ativo", "1") == "1",
-            "aviso_ativo": cfg.get("aviso_ativo", "1") == "1"}
+            "aviso_ativo": cfg.get("aviso_ativo", "1") == "1",
+            "whatsapp_ativo": cfg.get("whatsapp_ativo", "1") == "1",
+            "whatsapp_destinos": [x for x in wa if x]}
 
 
 def buscar_chuvas(conn):
@@ -344,6 +348,32 @@ def enviar_email(destinatarios, assunto, html, texto, anexo=None, nome_anexo=Non
             s.send_message(msg)
 
 
+def texto_whatsapp_mensal(ano, mes, r):
+    dif = (r["total"] / r["media"] - 1) * 100 if r["media"] else 0
+    dif_ac = (r["acum"] / r["acum_media"] - 1) * 100 if r["acum_media"] else 0
+    s = lambda p: f"{'+' if p >= 0 else ''}{p:.0f}%"
+    maior = f"{_fmt(r['maior'][1])} mm em {r['maior'][0].strftime('%d/%m')}" if r["maior"] else "—"
+    return (f"📊 *Fechamento de {MESES_NOME[mes - 1]}/{ano} — Fazenda Boa Fé*\n\n"
+            f"🌧️ Chuva no mês: *{_fmt(r['total'])} mm*\n"
+            f"📈 Média {r['periodo']}: {_fmt(r['media'])} mm ({s(dif)})\n"
+            f"📅 Dias com chuva: {r['dias']}\n"
+            f"⬆️ Maior chuva: {maior}\n"
+            f"Σ Acumulado {ano}: *{_fmt(r['acum'])} mm* ({s(dif_ac)} da média)\n\n"
+            f"A planilha completa foi enviada por e-mail.\nclima.fazboafe.com.br")
+
+
+def enviar_whatsapp_mensal(cfg, ano, mes, r):
+    """Resumo do fechamento no WhatsApp. Devolve None se ok/desligado, ou o texto do erro."""
+    import whatsapp
+    if not cfg["whatsapp_ativo"] or not whatsapp.configurado():
+        return None
+    try:
+        whatsapp.enviar(whatsapp.destinos(cfg), texto_whatsapp_mensal(ano, mes, r))
+        return None
+    except Exception as e:
+        return str(e)
+
+
 def executar_envio(conn, ano, mes, origem="manual", por=None, destinatarios=None):
     """Gera e envia o fechamento de mes/ano. Registra no histórico. Retorna (ok, mensagem)."""
     mes_ref = f"{ano}-{mes:02d}"
@@ -363,9 +393,11 @@ def executar_envio(conn, ano, mes, origem="manual", por=None, destinatarios=None
         anexo = gerar_planilha(chuvas, destaque=(ano, mes))
         enviar_email(dest, assunto, montar_html(ano, mes, r), texto, anexo,
                      f"pluviometrico-fazenda-boa-fe-{mes_ref}.xlsx")
+        erro_wa = enviar_whatsapp_mensal(ler_config(conn), ano, mes, r)
+        detalhe = f"{_fmt(r['total'])} mm" + (f" · WhatsApp falhou: {erro_wa}" if erro_wa else "")
         q(conn, "INSERT INTO envios_relatorio (mes_ref, destinatarios, status, detalhe, origem, enviado_por) "
-                "VALUES (%s,%s,'ok',%s,%s,%s)", (mes_ref, ", ".join(dest), f"{_fmt(r['total'])} mm", origem, por))
-        return True, f"Enviado para {', '.join(dest)}"
+                "VALUES (%s,%s,'ok',%s,%s,%s)", (mes_ref, ", ".join(dest), detalhe[:1000], origem, por))
+        return True, f"Enviado para {', '.join(dest)}" + (f" (WhatsApp falhou: {erro_wa})" if erro_wa else "")
     except Exception as e:  # registra o erro e devolve a mensagem
         q(conn, "INSERT INTO envios_relatorio (mes_ref, destinatarios, status, detalhe, origem, enviado_por) "
                 "VALUES (%s,%s,'erro',%s,%s,%s)", (mes_ref, ", ".join(dest), str(e)[:1000], origem, por))
