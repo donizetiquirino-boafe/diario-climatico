@@ -322,6 +322,59 @@ def deletar_chuva(cid):
     return jsonify(ok=True)
 
 
+# ── envio mensal por e-mail (só admin) ────────────────────────────
+import relatorio_mensal as rel  # noqa: E402
+
+RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@app.get("/api/relatorio-email")
+@admin_required
+def relatorio_email():
+    cfg = rel.ler_config(db())
+    hist = q("SELECT id, mes_ref AS mesRef, enviado_em AS enviadoEm, destinatarios, status, detalhe, origem, "
+             "enviado_por AS enviadoPor FROM envios_relatorio ORDER BY id DESC LIMIT 30")
+    hoje = datetime.now(rel.FUSO).date()
+    ano, mes = rel.mes_anterior(hoje)
+    return jsonify(
+        destinatarios=cfg["destinatarios"], ativo=cfg["ativo"],
+        smtpConfigurado=rel.smtp_configurado(),
+        proximoEnvio=rel.proximo_envio().strftime("%Y-%m-%d"), horaEnvio=rel.HORA_ENVIO,
+        mesAnterior=f"{ano}-{mes:02d}",
+        historico=[ser(r) for r in hist],
+    )
+
+
+@app.put("/api/relatorio-email")
+@admin_required
+def salvar_relatorio_email():
+    b = request.get_json() or {}
+    dest = [e.strip().lower() for e in (b.get("destinatarios") or []) if str(e).strip()]
+    invalidos = [e for e in dest if not RE_EMAIL.match(e)]
+    if invalidos:
+        return jsonify(erro=f"E-mail inválido: {', '.join(invalidos)}"), 400
+    if not dest:
+        return jsonify(erro="Informe pelo menos um destinatário"), 400
+    for chave, valor in (("email_destinatarios", ", ".join(dict.fromkeys(dest))),
+                         ("email_ativo", "1" if b.get("ativo", True) else "0")):
+        q("INSERT INTO config (chave, valor, atualizado_por) VALUES (%s,%s,%s) "
+          "ON DUPLICATE KEY UPDATE valor=VALUES(valor), atualizado_por=VALUES(atualizado_por)",
+          (chave, valor, quem()))
+    return jsonify(ok=True)
+
+
+@app.post("/api/relatorio-email/enviar")
+@admin_required
+def enviar_relatorio_email():
+    b = request.get_json() or {}
+    mes_ref = b.get("mes") or ""
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", mes_ref):
+        return jsonify(erro="Mês inválido (use AAAA-MM)"), 400
+    ano, mes = map(int, mes_ref.split("-"))
+    ok, msg = rel.executar_envio(db(), ano, mes, origem="manual", por=quem())
+    return (jsonify(ok=True, mensagem=msg), 200) if ok else (jsonify(erro=msg), 500)
+
+
 # ── leitura pública (dashboard.html, igual ao comportamento atual) ─
 @app.get("/api/publico/leituras")
 def pub_leituras():

@@ -3,3 +3,5 @@ PyMySQL>=1.1
 gunicorn>=22.0
 python-dotenv>=1.0
 requests>=2.31
+openpyxl>=3.1
+Pillow>=10.0

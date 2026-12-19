@@ -7,6 +7,7 @@ import Relatorios    from "./pages/Relatorios";
 import Mensal        from "./pages/Mensal";
 import Pluviometrico from "./pages/Pluviometrico";
 import Usuarios      from "./pages/Usuarios";
+import EmailMensal   from "./pages/EmailMensal";
 import { login, logout, verificarSessao, alterarMinhaSenha } from "./api/db";
 
 const TABS = [
@@ -16,6 +17,7 @@ const TABS = [
   { key:"relatorios", label:"📤 Relatórios" },
   { key:"mensal",        label:"📅 Mensal"        },
   { key:"pluviometrico", label:"🌧️ Pluviométrico" },
+  { key:"email",         label:"📧 E-mail mensal", admin:true },
   { key:"usuarios",      label:"👤 Usuários", admin:true },
 ];
 
@@ -224,6 +226,7 @@ export default function App() {
         {aba === "relatorios" && <Relatorios user={USER} />}
         {aba === "mensal"        && <Mensal        user={USER} />}
         {aba === "pluviometrico" && <Pluviometrico user={USER} />}
+        {aba === "email"    && isAdmin && <EmailMensal />}
         {aba === "usuarios" && isAdmin && <Usuarios usuarioLogado={usuario} />}
       </div>
 

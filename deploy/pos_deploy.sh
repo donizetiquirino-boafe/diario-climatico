@@ -5,6 +5,9 @@ cd /var/www/diario-climatico
 if systemctl list-unit-files | grep -q '^diario-climatico.service'; then
   for f in backend/migracoes/*.sql; do mysql diario_climatico < "$f"; done   # migrações (idempotentes)
   ./backend/venv/bin/pip install -q -r backend/requirements.txt
+  # envio mensal da planilha por e-mail: roda de hora em hora; o script só envia no 1º dia útil a partir das 10:00
+  CRON_REL='5 * * * * cd /var/www/diario-climatico/backend && ./venv/bin/python relatorio_mensal.py --automatico >> /var/log/clima_relatorio.log 2>&1'
+  ( crontab -l 2>/dev/null | grep -v 'relatorio_mensal.py'; echo "$CRON_REL" ) | crontab -
   systemctl restart diario-climatico && sleep 2
   curl -fsS http://127.0.0.1:$(cat .porta)/api/saude && echo "  <- API OK"
 else

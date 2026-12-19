@@ -28,6 +28,11 @@ export const criarUsuario    = (dados)     => api("POST", "/api/usuarios", dados
 export const editarUsuario   = (id, dados) => api("PUT", `/api/usuarios/${id}`, dados);
 export const excluirUsuario  = (id)        => api("DELETE", `/api/usuarios/${id}`);
 
+// ── E-mail mensal (somente admin) ────────────────────────────────
+export const buscarConfigEmail = ()                       => api("GET", "/api/relatorio-email");
+export const salvarConfigEmail = (destinatarios, ativo)   => api("PUT", "/api/relatorio-email", { destinatarios, ativo });
+export const enviarRelatorioAgora = (mes)                 => api("POST", "/api/relatorio-email/enviar", { mes });
+
 // ── Temperatura / Umidade ────────────────────────────────────────
 export const salvarLeitura = (_uid, data, turno, temp, tempUmida, umidade, tempMax = null, tempMin = null, obs = "") =>
   api("PUT", `/api/leituras/${data}/${turno}`, {
