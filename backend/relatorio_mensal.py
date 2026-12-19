@@ -354,13 +354,13 @@ def texto_whatsapp_mensal(ano, mes, r):
     cheio = min(10, round(pct / 10))
     barra = "🟦" * cheio + "⬜" * (10 - cheio)
     maior = f"{_fmt(r['maior'][1])} mm em {r['maior'][0].strftime('%d/%m')}" if r["maior"] else "—"
-    return (f"📊 *FECHAMENTO DE {MESES_NOME[mes - 1].upper()} {ano}*\n_Fazenda Boa Fé · Conquista-MG_\n\n"
+    return (f"📊 *FECHAMENTO DE {MESES_NOME[mes - 1].upper()}*\n_Fazenda Boa Fé · Conquista-MG_\n\n"
             f"💧 *Chuva no mês:* {_fmt(r['total'])} mm\n"
-            f"📊 *Média {r['periodo']}:* {_fmt(r['media'])} mm\n"
+            f"📊 *Média histórica:* {_fmt(r['media'])} mm\n"
             f"{barra} *{pct:.0f}%*\n\n"
             f"🌦️ *Dias com chuva:* {r['dias']}\n"
             f"⬆️ *Maior chuva:* {maior}\n"
-            f"📈 *Acumulado {ano}:* {_fmt(r['acum'])} mm ({'+' if dif_ac >= 0 else ''}{dif_ac:.0f}% da média)\n\n"
+            f"📈 *Acumulado do ano:* {_fmt(r['acum'])} mm ({'+' if dif_ac >= 0 else ''}{dif_ac:.0f}% da média)\n\n"
             f"📎 A planilha completa foi enviada por e-mail.\n🔗 clima.fazboafe.com.br")
 
 

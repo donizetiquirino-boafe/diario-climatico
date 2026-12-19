@@ -68,6 +68,12 @@ def consolidar(eventos):
     return sorted(saida, key=lambda x: (x["data"], x["hora"] or ""))
 
 
+def curto(v):
+    """90 em vez de 90,00; 2,5 em vez de 2,50; 11,25 continua 11,25."""
+    t = f"{float(v):.2f}".rstrip("0").rstrip(".")
+    return t.replace(".", ",")
+
+
 def barra(pct, n=10):
     """Barra com emojis quadrados (aparecem iguais em qualquer celular)."""
     cheio = min(n, round(pct / 100 * n))
@@ -165,34 +171,32 @@ def montar(conn, eventos):
              + f"\n\nTotal de {nome_mes}: {_f(total)} mm ({pct:.0f}% da média {periodo} de {_f(media)} mm)"
              + f"\nAcumulado de {ano}: {_f(acum)} mm\n{URL}")
 
-    # WhatsApp: cabeçalho, mudanças, tabela em 2 colunas (monoespaçada) e resumo com barra da média
+    # WhatsApp: sem tabela monoespaçada (no celular fica espaçada e sublinhada) e sem negrito em datas
+    # (o celular reconhece data/hora como link e o negrito quebra). Negrito só nos rótulos.
     dias_wa = {}
     for r in regs:
         dias_wa[r["data"]] = dias_wa.get(r["data"], 0) + float(r["mm"])
-    marcadas = {e["data"] for e in eventos if e["acao"] != "excluido"}
-    celulas = [f"{d.day:02d} {rel._fmt(v):>6}{' <' if d in marcadas else '  '}" for d, v in sorted(dias_wa.items())]
-    meio = (len(celulas) + 1) // 2
-    linhas_tab = [f"{celulas[k]} | {celulas[k + meio]}" if k + meio < len(celulas) else celulas[k]
-                  for k in range(meio)]
-    tabela = "```\n" + "\n".join(linhas_tab) + "\n```" if celulas else "_Nenhuma chuva no mês._"
+    marca = {e["data"]: ("🆕" if e["acao"] == "novo" else "✏️") for e in eventos if e["acao"] != "excluido"}
+    itens = [f"{d.day:02d}: {curto(v)}{' ' + marca[d] if d in marca else ''}" for d, v in sorted(dias_wa.items())]
+    lista = "\n".join("  ·  ".join(itens[k:k + 3]) for k in range(0, len(itens), 3)) or "_Nenhuma chuva no mês._"
 
     def mudanca_wa(e):
         hora = f" às {e['hora']}" if e.get("hora") else ""
-        quem = f"\n   _por {e['por']}_" if e.get("por") else ""
+        quem = f"\n_por {e['por']}_" if e.get("por") else ""
         if e["acao"] == "novo":
-            return f"➕ *{_d(e['data'])}{hora} — {_f(e['mm'])} mm*{quem}"
+            return f"➕ *Lançado:* {_d(e['data'])}{hora} — {_f(e['mm'])} mm{quem}"
         if e["acao"] == "alterado":
-            return f"✏️ *{_d(e['data'])}{hora}* — corrigido de {_f(e['mm_antes'])} para *{_f(e['mm'])} mm*{quem}"
-        return f"🗑️ *{_d(e['data'])}{hora}* — {_f(e['mm_antes'])} mm excluído{quem}"
+            return f"✏️ *Corrigido:* {_d(e['data'])}{hora} — de {_f(e['mm_antes'])} para {_f(e['mm'])} mm{quem}"
+        return f"🗑️ *Excluído:* {_d(e['data'])}{hora} — {_f(e['mm_antes'])} mm{quem}"
 
     titulo = "CHUVA REGISTRADA" if all(e["acao"] == "novo" for e in eventos) else "CHUVA ATUALIZADA"
     texto_wa = (f"🌧️ *{titulo}*\n_Fazenda Boa Fé · Conquista-MG_\n\n"
-                + "\n".join(mudanca_wa(e) for e in eventos)
-                + f"\n\n*{nome_mes.upper()} {ano}*\n{tabela}\n"
+                + "\n\n".join(mudanca_wa(e) for e in eventos)
+                + f"\n\n*{nome_mes.upper()}* (mm por dia)\n{lista}\n\n"
                 + f"💧 *Total do mês:* {_f(total)} mm\n"
-                + f"📊 *Média {periodo}:* {_f(media)} mm\n"
+                + f"📊 *Média histórica:* {_f(media)} mm\n"
                 + f"{barra(pct)} *{pct:.0f}%*\n"
-                + f"📈 *Acumulado {ano}:* {_f(acum)} mm\n\n"
+                + f"📈 *Acumulado do ano:* {_f(acum)} mm\n\n"
                 + f"🔗 {URL[8:]}")
     return f"{ano}-{mes:02d}", assunto, html, texto, texto_wa
 
