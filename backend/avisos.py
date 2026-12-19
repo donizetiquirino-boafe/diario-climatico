@@ -69,8 +69,9 @@ def consolidar(eventos):
 
 
 def barra(pct, n=10):
+    """Barra com emojis quadrados (aparecem iguais em qualquer celular)."""
     cheio = min(n, round(pct / 100 * n))
-    return "▓" * cheio + "░" * (n - cheio)
+    return "🟦" * cheio + "⬜" * (n - cheio)
 
 
 # ── montagem da mensagem ──────────────────────────────────────────
@@ -169,9 +170,9 @@ def montar(conn, eventos):
     for r in regs:
         dias_wa[r["data"]] = dias_wa.get(r["data"], 0) + float(r["mm"])
     marcadas = {e["data"] for e in eventos if e["acao"] != "excluido"}
-    celulas = [f"{d.day:02d} {rel._fmt(v):>6}{'◀' if d in marcadas else ' '}" for d, v in sorted(dias_wa.items())]
+    celulas = [f"{d.day:02d} {rel._fmt(v):>6}{' <' if d in marcadas else '  '}" for d, v in sorted(dias_wa.items())]
     meio = (len(celulas) + 1) // 2
-    linhas_tab = [f"{celulas[k]} │ {celulas[k + meio]}" if k + meio < len(celulas) else celulas[k]
+    linhas_tab = [f"{celulas[k]} | {celulas[k + meio]}" if k + meio < len(celulas) else celulas[k]
                   for k in range(meio)]
     tabela = "```\n" + "\n".join(linhas_tab) + "\n```" if celulas else "_Nenhuma chuva no mês._"
 
@@ -190,7 +191,7 @@ def montar(conn, eventos):
                 + f"\n\n*{nome_mes.upper()} {ano}*\n{tabela}\n"
                 + f"💧 *Total do mês:* {_f(total)} mm\n"
                 + f"📊 *Média {periodo}:* {_f(media)} mm\n"
-                + f"`{barra(pct)}` *{pct:.0f}%* da média\n"
+                + f"{barra(pct)} *{pct:.0f}%*\n"
                 + f"📈 *Acumulado {ano}:* {_f(acum)} mm\n\n"
                 + f"🔗 {URL[8:]}")
     return f"{ano}-{mes:02d}", assunto, html, texto, texto_wa
