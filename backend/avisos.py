@@ -43,6 +43,36 @@ def canal_whatsapp(cfg, assunto, html, texto, texto_wa):
 CANAIS = [("e-mail", canal_email), ("WhatsApp", canal_whatsapp)]
 
 
+# ── consolidação: junta alterações do mesmo registro (dia + hora) ──
+def consolidar(eventos):
+    """Lançou e excluiu → some; lançou e corrigiu → 'novo' com o valor final; corrigiu para o mesmo valor → some."""
+    grupos = {}
+    for e in sorted(eventos, key=lambda x: (x["quando"], x["id"])):
+        grupos.setdefault((e["data"], e["hora"]), []).append(e)
+    saida = []
+    for evs in grupos.values():
+        prim, ult = evs[0], evs[-1]
+        base = dict(ult)
+        antes = prim["mm_antes"] if prim["acao"] != "novo" else None   # valor que existia antes do lote
+        if ult["acao"] == "excluido":
+            if antes is None:
+                continue                                              # nasceu e morreu no mesmo lote
+            base.update(acao="excluido", mm=None, mm_antes=antes)
+        elif antes is None:
+            base.update(acao="novo", mm_antes=None)
+        else:
+            if round(float(antes), 2) == round(float(ult["mm"] or 0), 2):
+                continue                                              # voltou ao valor original
+            base.update(acao="alterado", mm_antes=antes)
+        saida.append(base)
+    return sorted(saida, key=lambda x: (x["data"], x["hora"] or ""))
+
+
+def barra(pct, n=10):
+    cheio = min(n, round(pct / 100 * n))
+    return "▓" * cheio + "░" * (n - cheio)
+
+
 # ── montagem da mensagem ──────────────────────────────────────────
 def _f(v):
     return rel._fmt(float(v)) if v is not None else "—"
@@ -134,18 +164,35 @@ def montar(conn, eventos):
              + f"\n\nTotal de {nome_mes}: {_f(total)} mm ({pct:.0f}% da média {periodo} de {_f(media)} mm)"
              + f"\nAcumulado de {ano}: {_f(acum)} mm\n{URL}")
 
-    # WhatsApp: texto curto com *negrito*
+    # WhatsApp: cabeçalho, mudanças, tabela em 2 colunas (monoespaçada) e resumo com barra da média
     dias_wa = {}
     for r in regs:
         dias_wa[r["data"]] = dias_wa.get(r["data"], 0) + float(r["mm"])
-    datas_marcadas = {e["data"] for e in eventos if e["acao"] != "excluido"}
-    lista_wa = "\n".join(f"{d.strftime('%d/%m')} — {'*' if d in datas_marcadas else ''}{_f(v)} mm"
-                         f"{'*' if d in datas_marcadas else ''}" for d, v in sorted(dias_wa.items()))
-    texto_wa = (f"🌧️ *Chuva — Fazenda Boa Fé*\n"
-                + "\n".join(f"{ic} {txt}" for ic, txt in (descrever(e) for e in eventos))
-                + f"\n\n📅 *{nome_mes.capitalize()}/{ano}*\n{lista_wa or 'Nenhuma chuva no mês.'}\n\n"
-                + f"*Total: {_f(total)} mm* ({pct:.0f}% da média {periodo}: {_f(media)} mm)\n"
-                + f"Acumulado {ano}: {_f(acum)} mm\n{URL[8:]}")
+    marcadas = {e["data"] for e in eventos if e["acao"] != "excluido"}
+    celulas = [f"{d.day:02d} {rel._fmt(v):>6}{'◀' if d in marcadas else ' '}" for d, v in sorted(dias_wa.items())]
+    meio = (len(celulas) + 1) // 2
+    linhas_tab = [f"{celulas[k]} │ {celulas[k + meio]}" if k + meio < len(celulas) else celulas[k]
+                  for k in range(meio)]
+    tabela = "```\n" + "\n".join(linhas_tab) + "\n```" if celulas else "_Nenhuma chuva no mês._"
+
+    def mudanca_wa(e):
+        hora = f" às {e['hora']}" if e.get("hora") else ""
+        quem = f"\n   _por {e['por']}_" if e.get("por") else ""
+        if e["acao"] == "novo":
+            return f"➕ *{_d(e['data'])}{hora} — {_f(e['mm'])} mm*{quem}"
+        if e["acao"] == "alterado":
+            return f"✏️ *{_d(e['data'])}{hora}* — corrigido de {_f(e['mm_antes'])} para *{_f(e['mm'])} mm*{quem}"
+        return f"🗑️ *{_d(e['data'])}{hora}* — {_f(e['mm_antes'])} mm excluído{quem}"
+
+    titulo = "CHUVA REGISTRADA" if all(e["acao"] == "novo" for e in eventos) else "CHUVA ATUALIZADA"
+    texto_wa = (f"🌧️ *{titulo}*\n_Fazenda Boa Fé · Conquista-MG_\n\n"
+                + "\n".join(mudanca_wa(e) for e in eventos)
+                + f"\n\n*{nome_mes.upper()} {ano}*\n{tabela}\n"
+                + f"💧 *Total do mês:* {_f(total)} mm\n"
+                + f"📊 *Média {periodo}:* {_f(media)} mm\n"
+                + f"`{barra(pct)}` *{pct:.0f}%* da média\n"
+                + f"📈 *Acumulado {ano}:* {_f(acum)} mm\n\n"
+                + f"🔗 {URL[8:]}")
     return f"{ano}-{mes:02d}", assunto, html, texto, texto_wa
 
 
@@ -174,6 +221,10 @@ def processar(conn, agora=False):
         for k in ("mm", "mm_antes"):
             if isinstance(e.get(k), Decimal):
                 e[k] = float(e[k])
+    eventos = consolidar(eventos)
+    if not eventos:
+        marcar()   # as alterações se anularam (ex.: lançou e excluiu): nada a avisar
+        return "alterações se anularam — nenhum aviso"
     mes_ref, assunto, html, texto, texto_wa = montar(conn, eventos)
     resumo = "; ".join(t for _, t in (descrever(e) for e in eventos))
     enviados, erros = [], []
