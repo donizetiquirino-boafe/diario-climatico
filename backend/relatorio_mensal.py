@@ -61,7 +61,8 @@ def ler_config(conn):
     rows = q(conn, "SELECT chave, valor FROM config")
     cfg = {r["chave"]: r["valor"] for r in rows}
     dest = [e.strip() for e in (cfg.get("email_destinatarios") or "").replace(";", ",").split(",") if e.strip()]
-    return {"destinatarios": dest, "ativo": cfg.get("email_ativo", "1") == "1"}
+    return {"destinatarios": dest, "ativo": cfg.get("email_ativo", "1") == "1",
+            "aviso_ativo": cfg.get("aviso_ativo", "1") == "1"}
 
 
 def buscar_chuvas(conn):
@@ -315,7 +316,7 @@ def smtp_configurado():
     return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_USER") and os.getenv("SMTP_PASS"))
 
 
-def enviar_email(destinatarios, assunto, html, texto, anexo, nome_anexo):
+def enviar_email(destinatarios, assunto, html, texto, anexo=None, nome_anexo=None):
     host = os.environ["SMTP_HOST"]
     porta = int(os.getenv("SMTP_PORT", "587"))
     usuario, senha = os.environ["SMTP_USER"], os.environ["SMTP_PASS"]
@@ -327,8 +328,9 @@ def enviar_email(destinatarios, assunto, html, texto, anexo, nome_anexo):
     msg["To"] = ", ".join(destinatarios)
     msg.set_content(texto)
     msg.add_alternative(html, subtype="html")
-    msg.add_attachment(anexo, maintype="application",
-                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=nome_anexo)
+    if anexo:
+        msg.add_attachment(anexo, maintype="application",
+                           subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=nome_anexo)
 
     ctx = ssl.create_default_context()
     if usar_ssl:

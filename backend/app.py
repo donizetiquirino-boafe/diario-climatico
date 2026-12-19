@@ -295,14 +295,25 @@ def listar_chuvas():
     return jsonify([ser(r) for r in rows])
 
 
+def evento_chuva(acao, data, hora, mm=None, mm_antes=None):
+    """Registra a alteração para o aviso automático (avisos.py). Falha aqui nunca impede o lançamento."""
+    try:
+        q("INSERT INTO eventos_chuva (acao, data, hora, mm, mm_antes, por) VALUES (%s,%s,%s,%s,%s,%s)",
+          (acao, data, hora, mm, mm_antes, quem()))
+    except Exception as e:
+        app.logger.warning("evento_chuva: %s", e)
+
+
 @app.post("/api/chuvas")
 @login_required
 def criar_chuva():
     b = request.get_json() or {}
     if not b.get("data") or num(b.get("mm")) is None:
         return jsonify(erro="data e mm são obrigatórios"), 400
+    hora = b.get("hora") or "07:00"
     q("INSERT INTO chuvas (data, hora, mm, obs, criado_por) VALUES (%s,%s,%s,%s,%s)",
-      (b["data"], b.get("hora") or "07:00", num(b["mm"]), b.get("obs") or "", quem()))
+      (b["data"], hora, num(b["mm"]), b.get("obs") or "", quem()))
+    evento_chuva("novo", b["data"], hora, num(b["mm"]))
     return jsonify(ok=True), 201
 
 
@@ -310,15 +321,21 @@ def criar_chuva():
 @login_required
 def atualizar_chuva(cid):
     b = request.get_json() or {}
+    antes = q("SELECT data, hora, mm FROM chuvas WHERE id=%s", (cid,), one=True)
     q("UPDATE chuvas SET hora=%s, mm=%s, obs=%s, alterado_por=%s WHERE id=%s",
       (b.get("hora"), num(b.get("mm")), b.get("obs") or "", quem(), cid))
+    if antes and (num(b.get("mm")) != float(antes["mm"]) or (b.get("hora") or "") != (antes["hora"] or "")):
+        evento_chuva("alterado", antes["data"], b.get("hora"), num(b.get("mm")), float(antes["mm"]))
     return jsonify(ok=True)
 
 
 @app.delete("/api/chuvas/<int:cid>")
 @login_required
 def deletar_chuva(cid):
+    antes = q("SELECT data, hora, mm FROM chuvas WHERE id=%s", (cid,), one=True)
     q("DELETE FROM chuvas WHERE id=%s", (cid,))
+    if antes:
+        evento_chuva("excluido", antes["data"], antes["hora"], None, float(antes["mm"]))
     return jsonify(ok=True)
 
 
@@ -337,7 +354,7 @@ def relatorio_email():
     hoje = datetime.now(rel.FUSO).date()
     ano, mes = rel.mes_anterior(hoje)
     return jsonify(
-        destinatarios=cfg["destinatarios"], ativo=cfg["ativo"],
+        destinatarios=cfg["destinatarios"], ativo=cfg["ativo"], avisoAtivo=cfg["aviso_ativo"],
         smtpConfigurado=rel.smtp_configurado(),
         proximoEnvio=rel.proximo_envio().strftime("%Y-%m-%d"), horaEnvio=rel.HORA_ENVIO,
         mesAnterior=f"{ano}-{mes:02d}",
@@ -356,7 +373,8 @@ def salvar_relatorio_email():
     if not dest:
         return jsonify(erro="Informe pelo menos um destinatário"), 400
     for chave, valor in (("email_destinatarios", ", ".join(dict.fromkeys(dest))),
-                         ("email_ativo", "1" if b.get("ativo", True) else "0")):
+                         ("email_ativo", "1" if b.get("ativo", True) else "0"),
+                         ("aviso_ativo", "1" if b.get("avisoAtivo", True) else "0")):
         q("INSERT INTO config (chave, valor, atualizado_por) VALUES (%s,%s,%s) "
           "ON DUPLICATE KEY UPDATE valor=VALUES(valor), atualizado_por=VALUES(atualizado_por)",
           (chave, valor, quem()))

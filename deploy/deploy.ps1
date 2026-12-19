@@ -11,7 +11,7 @@ if ($LASTEXITCODE -ne 0) { throw "Build falhou" }
 
 Write-Host "== Empacotando" -ForegroundColor Cyan
 if (Test-Path clima_deploy.tgz) { Remove-Item clima_deploy.tgz }
-tar -czf clima_deploy.tgz dist backend/app.py backend/relatorio_mensal.py backend/importar_firestore.py backend/requirements.txt backend/schema.sql backend/migracoes backend/criar_admin.py backend/.env.example deploy/setup_vps.sh deploy/pos_deploy.sh
+tar -czf clima_deploy.tgz dist backend/app.py backend/relatorio_mensal.py backend/avisos.py backend/importar_firestore.py backend/requirements.txt backend/schema.sql backend/migracoes backend/criar_admin.py backend/.env.example deploy/setup_vps.sh deploy/pos_deploy.sh
 
 Write-Host "== Enviando para $Vps" -ForegroundColor Cyan
 scp clima_deploy.tgz "${Vps}:/tmp/clima_deploy.tgz"

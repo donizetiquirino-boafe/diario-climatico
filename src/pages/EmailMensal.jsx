@@ -37,6 +37,7 @@ export default function EmailMensal() {
   const [cfg, setCfg]         = useState(null);
   const [dest, setDest]       = useState([]);
   const [ativo, setAtivo]     = useState(true);
+  const [avisoAtivo, setAvisoAtivo] = useState(true);
   const [novo, setNovo]       = useState("");
   const [mesEnvio, setMesEnvio] = useState("");
   const [msg, setMsg]         = useState(null);
@@ -49,6 +50,7 @@ export default function EmailMensal() {
       setCfg(r);
       setDest(r.destinatarios);
       setAtivo(r.ativo);
+      setAvisoAtivo(r.avisoAtivo);
       setMesEnvio(m => m || r.mesAnterior);
     } catch (e) {
       setMsg({ cor: VERMELHO, t: e.message });
@@ -56,7 +58,8 @@ export default function EmailMensal() {
   };
   useEffect(() => { carregar(); }, []);
 
-  const alterado = cfg && (ativo !== cfg.ativo || dest.join(",") !== cfg.destinatarios.join(","));
+  const alterado = cfg && (ativo !== cfg.ativo || avisoAtivo !== cfg.avisoAtivo
+    || dest.join(",") !== cfg.destinatarios.join(","));
 
   const adicionar = () => {
     const e = novo.trim().toLowerCase();
@@ -71,7 +74,7 @@ export default function EmailMensal() {
     setSalvando(true);
     setMsg(null);
     try {
-      await salvarConfigEmail(dest, ativo);
+      await salvarConfigEmail(dest, ativo, avisoAtivo);
       setMsg({ cor: C.green, t: "✓ Configuração salva!" });
       await carregar();
     } catch (e) {
@@ -126,14 +129,28 @@ export default function EmailMensal() {
           fontSize: 14, cursor: "pointer" }}>
           <input type="checkbox" checked={ativo} onChange={e => setAtivo(e.target.checked)}
             style={{ width: 18, height: 18, cursor: "pointer" }} />
-          Envio automático ativado
+          Envio automático do fechamento mensal
+        </label>
+        {alterado && <small style={{ color: "#f59e0b", fontSize: 12 }}>Alterações não salvas — clique em 💾 Salvar abaixo.</small>}
+      </div>
+
+      {/* Aviso a cada apontamento */}
+      <div style={card}>
+        <h3 style={titulo}>🌧️ Aviso a cada apontamento de chuva</h3>
+        <p style={sub}>Quando uma chuva é lançada, corrigida ou excluída, os destinatários recebem um e-mail com o que
+          mudou e as medições do mês. O aviso sai cerca de 5 minutos depois da última alteração, então vários
+          lançamentos seguidos chegam juntos em um e-mail só.</p>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, color: C.text, fontSize: 14, cursor: "pointer" }}>
+          <input type="checkbox" checked={avisoAtivo} onChange={e => setAvisoAtivo(e.target.checked)}
+            style={{ width: 18, height: 18, cursor: "pointer" }} />
+          Avisar a cada novo apontamento
         </label>
       </div>
 
       {/* Destinatários */}
       <div style={card}>
         <h3 style={titulo}>Destinatários</h3>
-        <p style={sub}>Quem recebe o e-mail do fechamento.</p>
+        <p style={sub}>Quem recebe o fechamento mensal e os avisos de chuva.</p>
 
         <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
           {dest.map(e => (
@@ -205,7 +222,9 @@ export default function EmailMensal() {
                       ? <Badge cor={C.green}>✓ Enviado</Badge>
                       : <Badge cor={VERMELHO}>✗ Erro</Badge>}</td>
                     <td style={{ ...td, whiteSpace: "nowrap" }}>
-                      {h.origem === "automatico" ? "Automático" : `Manual${h.enviadoPor ? ` · ${h.enviadoPor}` : ""}`}</td>
+                      {h.origem === "aviso" ? "🌧️ Aviso de chuva"
+                        : h.origem === "automatico" ? "📅 Fechamento automático"
+                        : `📤 Manual${h.enviadoPor ? ` · ${h.enviadoPor}` : ""}`}</td>
                     <td style={{ ...td, color: h.status === "ok" ? C.textSec : VERMELHO }}>
                       {h.detalhe}{h.status === "ok" && <div style={{ color: C.textMuted, fontSize: 11 }}>{h.destinatarios}</div>}
                     </td>
