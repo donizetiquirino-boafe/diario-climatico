@@ -13,7 +13,9 @@ dayjs.locale("pt-br");
 const MESES_CURTOS = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
 const DIAS_NO_MES  = (ano, mes) => new Date(ano, mes + 1, 0).getDate();
 
-// Médias históricas 1975–2025 (mm/mês)
+// Médias históricas 1975–2025 (mm/mês). Cada ano fechado depois de 2025 entra na média
+// automaticamente (média ponderada: 51 anos da base + anos novos) — mesma regra do e-mail mensal.
+const BASE_FIM = 2025, BASE_N = 51;
 const MEDIA_HIST = [336.39,233.04,226.10,106.33,57.33,19.98,13.96,19.35,67.76,153.91,230.69,338.47];
 
 // Cores por ano para o gráfico
@@ -105,6 +107,15 @@ export default function Pluviometrico({ user }) {
   const anosDisp = [...new Set(chuvas.map(c => parseInt(c.data.substring(0,4))))].sort();
   if (!anosDisp.includes(ano) && anosDisp.length) {/* manter seleção */}
 
+  // ── Média histórica atualizada (base 1975–2025 + anos fechados) ──
+  const anosFechados = anosDisp.filter(a => a > BASE_FIM && a < hoje.year());
+  const mediaAtual = MEDIA_HIST.map((v, m) => {
+    const prefixos = anosFechados.map(a => `${a}-${String(m + 1).padStart(2, "0")}`);
+    const soma = chuvas.filter(c => prefixos.some(p => c.data.startsWith(p))).reduce((s, c) => s + c.mm, 0);
+    return (v * BASE_N + soma) / (BASE_N + anosFechados.length);
+  });
+  const periodoMedia = `1975–${anosFechados.length ? Math.max(...anosFechados) : BASE_FIM}`;
+
   // ── Grid dia × mês para o ano selecionado ─────────────────────
   // grid[dia0][mes0] = total mm
   const grid = Array.from({length:31}, () => Array(12).fill(0));
@@ -174,7 +185,7 @@ export default function Pluviometrico({ user }) {
   const exportarExcel = async () => {
     setExportando(true);
     try {
-      await exportarPluviometricoExcel(chuvas, MEDIA_HIST);
+      await exportarPluviometricoExcel(chuvas, mediaAtual, periodoMedia);
     } catch (e) {
       alert("Não foi possível gerar o Excel: " + (e?.message || e));
     } finally {
@@ -289,9 +300,9 @@ export default function Pluviometrico({ user }) {
                 {/* Linha Média Histórica */}
                 <tr>
                   <td style={{...TD_MEDIA, fontSize:10, lineHeight:"1.2"}}>
-                    Média<br/>1975–2025
+                    Média<br/>{periodoMedia}
                   </td>
-                  {MEDIA_HIST.map((v,m) => (
+                  {mediaAtual.map((v,m) => (
                     <td key={m} style={TD_MEDIA}>{v.toFixed(2).replace(".",",")}</td>
                   ))}
                 </tr>

@@ -34,8 +34,11 @@ MAX_TENTATIVAS = 3              # tentativas automáticas por mês
 MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
 MESES_NOME = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
               "agosto", "setembro", "outubro", "novembro", "dezembro"]
-# Médias históricas 1975–2025 (mm/mês) — as mesmas da tela Pluviométrico
+# Médias históricas 1975–2025 (mm/mês) — as mesmas da tela Pluviométrico.
+# Cada ano fechado depois de 2025 entra na média automaticamente (média ponderada: 51 anos da base + anos novos).
 MEDIA_HIST = [336.39, 233.04, 226.10, 106.33, 57.33, 19.98, 13.96, 19.35, 67.76, 153.91, 230.69, 338.47]
+BASE_INI, BASE_FIM = 1975, 2025
+BASE_N = BASE_FIM - BASE_INI + 1   # 51 anos
 
 
 # ── banco ─────────────────────────────────────────────────────────
@@ -65,6 +68,18 @@ def buscar_chuvas(conn):
     rows = q(conn, "SELECT data, mm FROM chuvas")
     return [{"data": r["data"], "mm": float(r["mm"]) if isinstance(r["mm"], Decimal) else float(r["mm"] or 0)}
             for r in rows]
+
+
+def media_historica(chuvas, hoje=None):
+    """Média mensal histórica atualizada: base 1975–2025 + anos fechados (posteriores a 2025) do sistema.
+    Devolve (lista de 12 médias, texto do período, ex.: '1975–2026')."""
+    hoje = hoje or datetime.now(FUSO).date()
+    fechados = sorted({c["data"].year for c in chuvas if BASE_FIM < c["data"].year < hoje.year})
+    media = []
+    for m in range(12):
+        soma = sum(c["mm"] for c in chuvas if c["data"].year in fechados and c["data"].month == m + 1)
+        media.append(round((MEDIA_HIST[m] * BASE_N + soma) / (BASE_N + len(fechados)), 2))
+    return media, f"{BASE_INI}–{fechados[-1] if fechados else BASE_FIM}"
 
 
 # ── calendário: feriados nacionais e 1º dia útil ──────────────────
@@ -128,6 +143,7 @@ def gerar_planilha(chuvas, destaque=None):
     wb = Workbook()
     wb.remove(wb.active)
     anos = sorted({c["data"].year for c in chuvas})
+    media, periodo = media_historica(chuvas)
     agora = datetime.now(FUSO).strftime("%d/%m/%Y %H:%M")
     logo = os.path.join(AQUI, "..", "dist", "logo.png")
 
@@ -208,11 +224,11 @@ def gerar_planilha(chuvas, destaque=None):
 
         # TT do ano (fórmula) e média histórica
         ws.cell(row=36, column=1, value=f"TT {ano}")
-        ws.cell(row=37, column=1, value="Média 1975–2025")
+        ws.cell(row=37, column=1, value=f"Média {periodo}")
         for m in range(12):
             col = chr(66 + m)
             ws.cell(row=36, column=m + 2, value=f"=SUM({col}5:{col}35)")
-            ws.cell(row=37, column=m + 2, value=MEDIA_HIST[m])
+            ws.cell(row=37, column=m + 2, value=media[m])
         for col in range(1, 14):
             for r, cor, fonte in ((36, COR["tt"], COR["branco"]), (37, COR["media"], COR["verde"])):
                 c = ws.cell(row=r, column=col)
@@ -257,11 +273,13 @@ def resumo_mes(chuvas, ano, mes):
     for c in do_mes:
         por_dia[c["data"]] = por_dia.get(c["data"], 0) + c["mm"]
     total = round(sum(por_dia.values()), 2)
-    media = MEDIA_HIST[mes - 1]
+    medias, periodo = media_historica(chuvas)
+    media = medias[mes - 1]
     maior = max(por_dia.items(), key=lambda x: x[1]) if por_dia else None
     acum = round(sum(c["mm"] for c in chuvas if c["data"].year == ano and c["data"].month <= mes), 2)
-    acum_media = round(sum(MEDIA_HIST[:mes]), 2)
-    return dict(total=total, media=media, dias=len(por_dia), maior=maior, acum=acum, acum_media=acum_media)
+    acum_media = round(sum(medias[:mes]), 2)
+    return dict(total=total, media=media, dias=len(por_dia), maior=maior, acum=acum, acum_media=acum_media,
+                periodo=periodo)
 
 
 def montar_html(ano, mes, r):
@@ -281,7 +299,7 @@ def montar_html(ano, mes, r):
   </div>
   <table style="border-collapse:collapse;width:100%;background:#fff;border:1px solid #ddd;border-top:0;font-size:14px">
     {linha(f"Chuva em {MESES_NOME[mes - 1]}", f"{_fmt(r['total'])} mm")}
-    {linha("Média histórica do mês (1975–2025)", f"{_fmt(r['media'])} mm",
+    {linha(f"Média histórica do mês ({r['periodo']})", f"{_fmt(r['media'])} mm",
            f" <span style='color:{cor(dif)};font-weight:400'>({sinal(dif)})</span>")}
     {linha("Dias com chuva", r["dias"])}
     {linha("Maior chuva do mês", maior)}

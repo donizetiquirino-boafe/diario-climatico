@@ -53,7 +53,7 @@ const carregarLogo = async () => {
   }
 };
 
-export const exportarPluviometricoExcel = async (chuvas, mediaHist) => {
+export const exportarPluviometricoExcel = async (chuvas, mediaHist, periodoMedia = "1975–2025") => {
   const mod = await import("exceljs");          // carrega só quando clicar no botão
   const ExcelJS = mod.default ?? mod;
   const wb = new ExcelJS.Workbook();
@@ -173,7 +173,7 @@ export const exportarPluviometricoExcel = async (chuvas, mediaHist) => {
 
     // ── Média histórica ──────────────────────────────────────
     const md = ws.getRow(L_MEDIA);
-    md.values = ["Média 1975–2025", ...mediaHist];
+    md.values = [`Média ${periodoMedia}`, ...mediaHist.map(arred)];
     md.height = 20;
     md.eachCell(c => {
       c.fill = fill(COR.media);
