@@ -32,8 +32,19 @@ def destinos(cfg):
     return [x for x in lista if x]
 
 
+# Caractere invisível (WORD JOINER, U+2060): colocado entre dígitos e / : , . impede que o WhatsApp
+# transforme datas, horas e números em links verdes sublinhados. Não muda o que se lê e não quebra linha.
+_WJ = "\u2060"
+_RE_SEP = re.compile(r"(?<=\d)(?=[/:.,])|(?<=[/:.,])(?=\d)")
+
+
+def sem_links(texto):
+    return _RE_SEP.sub(_WJ, texto)
+
+
 def enviar_texto(numero, texto):
     """Envia um texto para um número. Devolve o messageId; levanta erro com a mensagem da API."""
+    texto = sem_links(texto)
     corpo = json.dumps({"recipient": {"identifier": numero},
                         "content": {"type": "TEXT", "body": {"message": texto}}}).encode()
     req = urllib.request.Request(
