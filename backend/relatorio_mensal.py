@@ -349,19 +349,21 @@ def enviar_email(destinatarios, assunto, html, texto, anexo=None, nome_anexo=Non
 
 
 def texto_whatsapp_mensal(ano, mes, r):
+    """Resumo curto para o celular: sem datas 16/11 (viram link verde) e com totais arredondados."""
     pct = r["total"] / r["media"] * 100 if r["media"] else 0
-    dif_ac = (r["acum"] / r["acum_media"] - 1) * 100 if r["acum_media"] else 0
+    pct_ac = r["acum"] / r["acum_media"] * 100 if r["acum_media"] else 0
     cheio = min(10, round(pct / 10))
     barra = "🟦" * cheio + "⬜" * (10 - cheio)
-    maior = f"{_fmt(r['maior'][1])} mm em {r['maior'][0].strftime('%d/%m')}" if r["maior"] else "—"
-    return (f"📊 *FECHAMENTO DE {MESES_NOME[mes - 1].upper()}*\n_Fazenda Boa Fé · Conquista-MG_\n\n"
-            f"💧 *Chuva no mês:* {_fmt(r['total'])} mm\n"
-            f"📊 *Média histórica:* {_fmt(r['media'])} mm\n"
-            f"{barra} *{pct:.0f}%*\n\n"
+    inteiro = lambda v: f"{round(v):,}".replace(",", ".")
+    curto = lambda v: f"{float(v):.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    maior = f"{curto(r['maior'][1])} mm no dia {r['maior'][0].day}" if r["maior"] else "—"
+    return (f"📊 *FECHAMENTO DE {MESES_NOME[mes - 1].upper()}*\n_Fazenda Boa Fé_\n\n"
+            f"💧 *Chuva no mês:* {inteiro(r['total'])} mm\n"
+            f"{barra} {pct:.0f}% da média\n\n"
             f"🌦️ *Dias com chuva:* {r['dias']}\n"
             f"⬆️ *Maior chuva:* {maior}\n"
-            f"📈 *Acumulado do ano:* {_fmt(r['acum'])} mm ({'+' if dif_ac >= 0 else ''}{dif_ac:.0f}% da média)\n\n"
-            f"📎 A planilha completa foi enviada por e-mail.\n🔗 clima.fazboafe.com.br")
+            f"📈 *No ano:* {inteiro(r['acum'])} mm ({pct_ac:.0f}% da média)\n\n"
+            f"📎 Planilha completa no e-mail.\n🔗 clima.fazboafe.com.br")
 
 
 def enviar_whatsapp_mensal(cfg, ano, mes, r):

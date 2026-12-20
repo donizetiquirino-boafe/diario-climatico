@@ -171,32 +171,30 @@ def montar(conn, eventos):
              + f"\n\nTotal de {nome_mes}: {_f(total)} mm ({pct:.0f}% da média {periodo} de {_f(media)} mm)"
              + f"\nAcumulado de {ano}: {_f(acum)} mm\n{URL}")
 
-    # WhatsApp: sem tabela monoespaçada (no celular fica espaçada e sublinhada) e sem negrito em datas
-    # (o celular reconhece data/hora como link e o negrito quebra). Negrito só nos rótulos.
-    dias_wa = {}
-    for r in regs:
-        dias_wa[r["data"]] = dias_wa.get(r["data"], 0) + float(r["mm"])
-    marca = {e["data"]: ("🆕" if e["acao"] == "novo" else "✏️") for e in eventos if e["acao"] != "excluido"}
-    itens = [f"{d.day:02d}: {curto(v)}{' ' + marca[d] if d in marca else ''}" for d, v in sorted(dias_wa.items())]
-    lista = "\n".join("  ·  ".join(itens[k:k + 3]) for k in range(0, len(itens), 3)) or "_Nenhuma chuva no mês._"
+    # WhatsApp: mensagem curta e fácil de ler no celular.
+    # Sem lista de dias, sem datas no formato 20/12 nem horas 15:59 (o WhatsApp vira link verde),
+    # totais arredondados. O detalhe fica no sistema (link no fim).
+    def quando_wa(e):
+        hora = f", às {e['hora'].replace(':', 'h')}" if e.get("hora") else ""
+        mes_e = "" if e["data"].month == mes else f" de {rel.MESES_NOME[e['data'].month - 1]}"
+        return f"dia {e['data'].day}{mes_e}{hora}"
 
     def mudanca_wa(e):
-        hora = f" às {e['hora']}" if e.get("hora") else ""
-        quem = f"\n_por {e['por']}_" if e.get("por") else ""
+        quem = f" · _{e['por']}_" if e.get("por") else ""
         if e["acao"] == "novo":
-            return f"➕ *Lançado:* {_d(e['data'])}{hora} — {_f(e['mm'])} mm{quem}"
+            return f"➕ *Lançado: {curto(e['mm'])} mm*\n{quando_wa(e).capitalize()}{quem}"
         if e["acao"] == "alterado":
-            return f"✏️ *Corrigido:* {_d(e['data'])}{hora} — de {_f(e['mm_antes'])} para {_f(e['mm'])} mm{quem}"
-        return f"🗑️ *Excluído:* {_d(e['data'])}{hora} — {_f(e['mm_antes'])} mm{quem}"
+            return (f"✏️ *Corrigido: {curto(e['mm'])} mm* (era {curto(e['mm_antes'])})\n"
+                    f"{quando_wa(e).capitalize()}{quem}")
+        return f"🗑️ *Excluído: {curto(e['mm_antes'])} mm*\n{quando_wa(e).capitalize()}{quem}"
 
+    inteiro = lambda v: f"{round(v):,}".replace(",", ".")
     titulo = "CHUVA REGISTRADA" if all(e["acao"] == "novo" for e in eventos) else "CHUVA ATUALIZADA"
-    texto_wa = (f"🌧️ *{titulo}*\n_Fazenda Boa Fé · Conquista-MG_\n\n"
+    texto_wa = (f"🌧️ *{titulo}*\n_Fazenda Boa Fé_\n\n"
                 + "\n\n".join(mudanca_wa(e) for e in eventos)
-                + f"\n\n*{nome_mes.upper()}* (mm por dia)\n{lista}\n\n"
-                + f"💧 *Total do mês:* {_f(total)} mm\n"
-                + f"📊 *Média histórica:* {_f(media)} mm\n"
-                + f"{barra(pct)} *{pct:.0f}%*\n"
-                + f"📈 *Acumulado do ano:* {_f(acum)} mm\n\n"
+                + f"\n\n💧 *{nome_mes.capitalize()} até agora:* {inteiro(total)} mm\n"
+                + f"{barra(pct)} {pct:.0f}% da média\n"
+                + f"📈 *No ano:* {inteiro(acum)} mm\n\n"
                 + f"🔗 {URL[8:]}")
     return f"{ano}-{mes:02d}", assunto, html, texto, texto_wa
 
