@@ -188,10 +188,22 @@ def montar(conn, eventos):
                     f"{quando_wa(e).capitalize()}{quem}")
         return f"🗑️ *Excluído: {curto(e['mm_antes'])} mm*\n{quando_wa(e).capitalize()}{quem}"
 
+    # Últimas 3 chuvas (pode pegar o fim do mês anterior), uma por linha
+    por_dia = {}
+    for c in todas:
+        por_dia[c["data"]] = por_dia.get(c["data"], 0) + c["mm"]
+    marca = {e["data"]: ("🆕" if e["acao"] == "novo" else "✏️") for e in eventos if e["acao"] != "excluido"}
+    ultimas = sorted(d for d, v in por_dia.items() if v > 0)[-3:]
+    linhas_ult = "\n".join(
+        f"• Dia {d.day}{'' if d.month == mes else ' de ' + rel.MESES_NOME[d.month - 1]}: {curto(por_dia[d])} mm"
+        f"{' ' + marca[d] if d in marca else ''}" for d in ultimas)
+    bloco_ult = f"\n\n📋 *Últimas chuvas*\n{linhas_ult}" if ultimas else ""
+
     inteiro = lambda v: f"{round(v):,}".replace(",", ".")
     titulo = "CHUVA REGISTRADA" if all(e["acao"] == "novo" for e in eventos) else "CHUVA ATUALIZADA"
     texto_wa = (f"🌧️ *{titulo}*\n_Fazenda Boa Fé_\n\n"
                 + "\n\n".join(mudanca_wa(e) for e in eventos)
+                + bloco_ult
                 + f"\n\n💧 *{nome_mes.capitalize()} até agora:* {inteiro(total)} mm\n"
                 + f"{barra(pct)} {pct:.0f}% da média\n"
                 + f"📈 *No ano:* {inteiro(acum)} mm\n\n"
