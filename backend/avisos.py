@@ -195,7 +195,7 @@ def montar(conn, eventos):
     marca = {e["data"]: ("🆕" if e["acao"] == "novo" else "✏️") for e in eventos if e["acao"] != "excluido"}
     ultimas = sorted(d for d, v in por_dia.items() if v > 0)[-3:]
     linhas_ult = "\n".join(
-        f"• Dia {d.day}{'' if d.month == mes else ' de ' + rel.MESES_NOME[d.month - 1]}: {curto(por_dia[d])} mm"
+        f"• Dia {d.day}{'' if d.month == mes else ' de ' + rel.MESES_NOME[d.month - 1]} : {curto(por_dia[d])} mm"
         f"{' ' + marca[d] if d in marca else ''}" for d in ultimas)
     bloco_ult = f"\n\n📋 *Últimas chuvas*\n{linhas_ult}" if ultimas else ""
 
