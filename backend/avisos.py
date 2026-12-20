@@ -1,6 +1,6 @@
 """Aviso a cada novo apontamento de chuva (lançado, corrigido ou excluído).
 
-As rotas da API gravam cada alteração na tabela eventos_chuva. Este script (cron a cada 5 minutos)
+As rotas da API gravam cada alteração na tabela eventos_chuva. Este script (cron a cada minuto)
 junta o que estiver pendente e, quando não há alteração nova há ESPERA_MIN minutos, manda UM aviso
 com o que mudou e as medições do mês.
 
@@ -18,7 +18,7 @@ from decimal import Decimal
 import relatorio_mensal as rel
 import whatsapp
 
-ESPERA_MIN = 5          # espera 5 min sem alteração nova (junta lançamento + correção num aviso só)
+ESPERA_MIN = 2          # espera 2 min sem alteração nova (junta lançamento + correção num aviso só)
 PAUSA_ERRO_MIN = 30     # depois de uma falha, tenta de novo só após 30 min
 URL = "https://clima.fazboafe.com.br"
 

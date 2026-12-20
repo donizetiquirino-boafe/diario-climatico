@@ -172,7 +172,7 @@ export default function EmailMensal() {
       <div style={card}>
         <h3 style={titulo}>🌧️ Aviso a cada apontamento de chuva</h3>
         <p style={sub}>Quando uma chuva é lançada, corrigida ou excluída, os destinatários recebem um e-mail com o que
-          mudou e as medições do mês. O aviso sai cerca de 5 minutos depois da última alteração, então vários
+          mudou e as medições do mês. O aviso sai cerca de 2 a 3 minutos depois da última alteração, então vários
           lançamentos seguidos chegam juntos em um e-mail só.</p>
         <label style={{ display: "flex", alignItems: "center", gap: 8, color: C.text, fontSize: 14, cursor: "pointer" }}>
           <input type="checkbox" checked={avisoAtivo} onChange={e => setAvisoAtivo(e.target.checked)}
