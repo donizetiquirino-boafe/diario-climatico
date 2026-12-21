@@ -252,7 +252,7 @@ def processar(conn, agora=False):
     status = "ok" if enviados else "erro"
     detalhe = (f"[{' + '.join(enviados)}] {resumo}" if enviados else "") + \
               (f" · falhou: {'; '.join(erros)}" if erros else "")
-    para = ", ".join(cfg["destinatarios"] + [f"WhatsApp {n}" for n in whatsapp.destinos(cfg)
+    para = ", ".join(cfg["destinatarios"] + [f"WhatsApp {n}" for n in whatsapp.rotulos(cfg)
                                              if "WhatsApp" in enviados or any(e.startswith("WhatsApp") for e in erros)])
     rel.q(conn, "INSERT INTO envios_relatorio (mes_ref, destinatarios, status, detalhe, origem) "
                 "VALUES (%s,%s,%s,%s,'aviso')", (mes_ref, para, status, detalhe.strip(" ·")[:1000]))

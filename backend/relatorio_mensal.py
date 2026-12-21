@@ -9,6 +9,7 @@ O e-mail sai pela conta SMTP configurada no backend/.env (SMTP_HOST, SMTP_PORT, 
 """
 import argparse
 import io
+import json
 import os
 import re
 import smtplib
@@ -63,7 +64,11 @@ def ler_config(conn):
     cfg = {r["chave"]: r["valor"] for r in rows}
     dest = [e.strip() for e in (cfg.get("email_destinatarios") or "").replace(";", ",").split(",") if e.strip()]
     wa = [re.sub(r"\D", "", x) for x in (cfg.get("whatsapp_destinos") or "").replace(";", ",").split(",")]
-    return {"destinatarios": dest, "ativo": cfg.get("email_ativo", "1") == "1",
+    try:
+        grupos = [g for g in json.loads(cfg.get("whatsapp_grupos") or "[]") if isinstance(g, dict) and g.get("id")]
+    except ValueError:
+        grupos = []
+    return {"destinatarios": dest, "ativo": cfg.get("email_ativo", "1") == "1", "whatsapp_grupos": grupos,
             "aviso_ativo": cfg.get("aviso_ativo", "1") == "1",
             "whatsapp_ativo": cfg.get("whatsapp_ativo", "1") == "1",
             "whatsapp_destinos": [x for x in wa if x]}

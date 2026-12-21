@@ -1,4 +1,5 @@
 """Diário Climático — API Flask + MariaDB (substitui o Firebase). Login por usuário e senha."""
+import json
 import os
 import re
 from datetime import date, datetime, timedelta
@@ -356,7 +357,8 @@ def relatorio_email():
     ano, mes = rel.mes_anterior(hoje)
     return jsonify(
         destinatarios=cfg["destinatarios"], ativo=cfg["ativo"], avisoAtivo=cfg["aviso_ativo"],
-        whatsappAtivo=cfg["whatsapp_ativo"], whatsappDestinos=whatsapp.destinos(cfg),
+        whatsappAtivo=cfg["whatsapp_ativo"], whatsappDestinos=whatsapp.numeros(cfg),
+        whatsappGrupos=cfg["whatsapp_grupos"],
         zapiConfigurado=whatsapp.configurado(),
         smtpConfigurado=rel.smtp_configurado(),
         proximoEnvio=rel.proximo_envio().strftime("%Y-%m-%d"), horaEnvio=rel.HORA_ENVIO,
@@ -379,11 +381,19 @@ def salvar_relatorio_email():
     wa_inv = [n for n in wa if not re.match(r"^55\d{10,11}$", n)]
     if wa_inv:
         return jsonify(erro=f"Número de WhatsApp inválido: {', '.join(wa_inv)} (use DDD + número)"), 400
+    grupos = []
+    for g in (b.get("whatsappGrupos") or []):
+        gid = str((g or {}).get("id") or "")
+        if not re.match(r"^[A-Za-z0-9._*@-]{1,128}$", gid):
+            return jsonify(erro=f"Grupo inválido: {gid}"), 400
+        if gid not in [x["id"] for x in grupos]:
+            grupos.append({"id": gid, "nome": str(g.get("nome") or gid)[:100]})
     for chave, valor in (("email_destinatarios", ", ".join(dict.fromkeys(dest))),
                          ("email_ativo", "1" if b.get("ativo", True) else "0"),
                          ("aviso_ativo", "1" if b.get("avisoAtivo", True) else "0"),
                          ("whatsapp_ativo", "1" if b.get("whatsappAtivo", True) else "0"),
-                         ("whatsapp_destinos", ", ".join(dict.fromkeys(wa)))):
+                         ("whatsapp_destinos", ", ".join(dict.fromkeys(wa))),
+                         ("whatsapp_grupos", json.dumps(grupos, ensure_ascii=False))):
         q("INSERT INTO config (chave, valor, atualizado_por) VALUES (%s,%s,%s) "
           "ON DUPLICATE KEY UPDATE valor=VALUES(valor), atualizado_por=VALUES(atualizado_por)",
           (chave, valor, quem()))
@@ -400,6 +410,15 @@ def enviar_relatorio_email():
     ano, mes = map(int, mes_ref.split("-"))
     ok, msg = rel.executar_envio(db(), ano, mes, origem="manual", por=quem())
     return (jsonify(ok=True, mensagem=msg), 200) if ok else (jsonify(erro=msg), 500)
+
+
+@app.get("/api/relatorio-email/whatsapp-grupos")
+@admin_required
+def whatsapp_grupos():
+    try:
+        return jsonify(grupos=whatsapp.listar_grupos())
+    except Exception as e:
+        return jsonify(erro=str(e)), 500
 
 
 @app.post("/api/relatorio-email/whatsapp-teste")

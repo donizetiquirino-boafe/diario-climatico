@@ -4,12 +4,14 @@ backend/.env:
   ZAPI_URL="https://api.omni.z-api.io/v1/channels/<ID do canal>/messages"
   ZAPI_TOKEN="sk_live_..."        # Secret Key (API e credenciais → Chaves de API), permissão "Enviar mensagens"
   ZAPI_DESTINOS="5534..."         # opcional: usado só se a lista da tela estiver vazia
-Destinatários e ativação ficam na tabela config (whatsapp_destinos, whatsapp_ativo), editáveis na tela.
+Destinatários e ativação ficam na tabela config (whatsapp_destinos, whatsapp_grupos, whatsapp_ativo), editáveis na tela.
+Grupos: o id do grupo (ex.: "120363...-group", vindo de GET /groups) vai em recipient.identifier, no lugar do número.
 """
 import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -25,11 +27,56 @@ def limpar_numero(n):
     return d
 
 
-def destinos(cfg):
+def numeros(cfg):
     lista = cfg.get("whatsapp_destinos") or []
-    if not lista:
+    if not lista and not cfg.get("whatsapp_grupos"):
         lista = [limpar_numero(x) for x in (os.getenv("ZAPI_DESTINOS") or "").replace(";", ",").split(",")]
     return [x for x in lista if x]
+
+
+def destinos(cfg):
+    """Números + ids dos grupos escolhidos (o id do grupo vai no mesmo campo do número)."""
+    return numeros(cfg) + [g["id"] for g in (cfg.get("whatsapp_grupos") or []) if g.get("id")]
+
+
+def rotulos(cfg):
+    """Para o histórico: números e nomes dos grupos."""
+    return numeros(cfg) + [f"grupo {g.get('nome') or g['id']}" for g in (cfg.get("whatsapp_grupos") or [])]
+
+
+# ── grupos (só canal WhatsApp Web; o número do sistema precisa estar no grupo) ──
+def _base():
+    url = os.environ["ZAPI_URL"].rstrip("/")
+    return url[: -len("/messages")] if url.endswith("/messages") else url
+
+
+def listar_grupos():
+    """Lista os grupos do número do sistema: [{id, nome}]."""
+    if not configurado():
+        raise RuntimeError("WhatsApp não configurado no backend/.env (ZAPI_URL, ZAPI_TOKEN)")
+    grupos, cursor = [], None
+    for _ in range(20):  # até 20 páginas de 100
+        url = f"{_base()}/groups?pageSize=100" + (f"&cursor={urllib.parse.quote(cursor)}" if cursor else "")
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['ZAPI_TOKEN']}"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                dados = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"HTTP {e.code}: {_erro_api(e)}") from None
+        for g in dados.get("content") or []:
+            grupos.append({"id": g.get("id"), "nome": g.get("name") or g.get("subject") or g.get("id")})
+        cursor = dados.get("nextCursor")
+        if not cursor:
+            break
+    return sorted([g for g in grupos if g["id"]], key=lambda g: (g["nome"] or "").lower())
+
+
+def _erro_api(e):
+    try:
+        det = json.loads(e.read())
+        return det.get("message") or det.get("error") or str(det)
+    except Exception:
+        return e.reason
 
 
 # Caractere invisível (WORD JOINER, U+2060): colocado entre dígitos e / : , . impede que o WhatsApp
@@ -54,12 +101,7 @@ def enviar_texto(numero, texto):
         with urllib.request.urlopen(req, timeout=30) as r:
             return (json.loads(r.read() or b"{}") or {}).get("messageId", "")
     except urllib.error.HTTPError as e:
-        try:
-            det = json.loads(e.read())
-            msg = det.get("message") or det.get("error") or str(det)
-        except Exception:
-            msg = e.reason
-        raise RuntimeError(f"HTTP {e.code}: {msg}") from None
+        raise RuntimeError(f"HTTP {e.code}: {_erro_api(e)}") from None
 
 
 def enviar(lista, texto):

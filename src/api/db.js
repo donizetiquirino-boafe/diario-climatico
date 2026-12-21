@@ -32,6 +32,7 @@ export const excluirUsuario  = (id)        => api("DELETE", `/api/usuarios/${id}
 export const buscarConfigEmail = ()                       => api("GET", "/api/relatorio-email");
 export const salvarConfigEmail = (dados)                   => api("PUT", "/api/relatorio-email", dados);
 export const testarWhatsapp     = ()                        => api("POST", "/api/relatorio-email/whatsapp-teste");
+export const buscarGruposWhatsapp = ()                      => api("GET", "/api/relatorio-email/whatsapp-grupos");
 export const enviarRelatorioAgora = (mes)                 => api("POST", "/api/relatorio-email/enviar", { mes });
 
 // ── Temperatura / Umidade ────────────────────────────────────────

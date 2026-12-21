@@ -2,7 +2,8 @@ import { useState, useEffect } from "react";
 import dayjs from "dayjs";
 import "dayjs/locale/pt-br";
 import { C } from "../utils/theme";
-import { buscarConfigEmail, salvarConfigEmail, enviarRelatorioAgora, testarWhatsapp } from "../api/db";
+import { buscarConfigEmail, salvarConfigEmail, enviarRelatorioAgora, testarWhatsapp,
+  buscarGruposWhatsapp } from "../api/db";
 
 dayjs.locale("pt-br");
 
@@ -42,6 +43,9 @@ export default function EmailMensal() {
   const [waDest, setWaDest]   = useState([]);
   const [novoWa, setNovoWa]   = useState("");
   const [testandoWa, setTestandoWa] = useState(false);
+  const [waGrupos, setWaGrupos] = useState([]);
+  const [disponiveis, setDisponiveis] = useState(null);
+  const [buscandoGrupos, setBuscandoGrupos] = useState(false);
   const [novo, setNovo]       = useState("");
   const [mesEnvio, setMesEnvio] = useState("");
   const [msg, setMsg]         = useState(null);
@@ -57,6 +61,7 @@ export default function EmailMensal() {
       setAvisoAtivo(r.avisoAtivo);
       setWaAtivo(r.whatsappAtivo);
       setWaDest(r.whatsappDestinos);
+      setWaGrupos(r.whatsappGrupos || []);
       setMesEnvio(m => m || r.mesAnterior);
     } catch (e) {
       setMsg({ cor: VERMELHO, t: e.message });
@@ -66,7 +71,22 @@ export default function EmailMensal() {
 
   const alterado = cfg && (ativo !== cfg.ativo || avisoAtivo !== cfg.avisoAtivo
     || dest.join(",") !== cfg.destinatarios.join(",")
-    || waAtivo !== cfg.whatsappAtivo || waDest.join(",") !== cfg.whatsappDestinos.join(","));
+    || waAtivo !== cfg.whatsappAtivo || waDest.join(",") !== cfg.whatsappDestinos.join(",")
+    || waGrupos.map(g => g.id).join(",") !== (cfg.whatsappGrupos || []).map(g => g.id).join(","));
+
+  const buscarGrupos = async () => {
+    setBuscandoGrupos(true);
+    setMsg(null);
+    try {
+      const r = await buscarGruposWhatsapp();
+      setDisponiveis(r.grupos);
+      if (!r.grupos.length) setMsg({ cor: "#f59e0b", t: "O número do sistema não participa de nenhum grupo." });
+    } catch (e) {
+      setMsg({ cor: VERMELHO, t: `Não foi possível listar os grupos: ${e.message}` });
+    } finally {
+      setBuscandoGrupos(false);
+    }
+  };
 
   const fmtFone = (n) => {
     const m = String(n).match(/^55(\d{2})(\d{4,5})(\d{4})$/);
@@ -108,7 +128,8 @@ export default function EmailMensal() {
     setSalvando(true);
     setMsg(null);
     try {
-      await salvarConfigEmail({ destinatarios: dest, ativo, avisoAtivo, whatsappAtivo: waAtivo, whatsappDestinos: waDest });
+      await salvarConfigEmail({ destinatarios: dest, ativo, avisoAtivo, whatsappAtivo: waAtivo,
+        whatsappDestinos: waDest, whatsappGrupos: waGrupos });
       setMsg({ cor: C.green, t: "✓ Configuração salva!" });
       await carregar();
     } catch (e) {
@@ -236,7 +257,16 @@ export default function EmailMensal() {
                 Remover</button>
             </div>
           ))}
-          {!waDest.length && <div style={{ color: C.textMuted, fontSize: 13 }}>Nenhum número.</div>}
+          {waGrupos.map(g => (
+            <div key={g.id} style={{ display: "flex", alignItems: "center", gap: 10, background: C.surface2,
+              border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 12px" }}>
+              <span style={{ color: C.text, fontSize: 14, flex: 1 }}>👥 {g.nome} <small style={{ color: C.textMuted }}>(grupo)</small></span>
+              <button onClick={() => setWaGrupos(waGrupos.filter(x => x.id !== g.id))}
+                style={btn("transparent", { color: VERMELHO, border: `1px solid ${VERMELHO}55`, padding: "4px 10px" })}>
+                Remover</button>
+            </div>
+          ))}
+          {!waDest.length && !waGrupos.length && <div style={{ color: C.textMuted, fontSize: 13 }}>Nenhum número ou grupo.</div>}
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input value={novoWa} onChange={e => setNovoWa(e.target.value)} placeholder="(34) 99999-8888"
@@ -244,9 +274,40 @@ export default function EmailMensal() {
             style={{ ...inp, flex: 1, minWidth: 180 }} />
           <button onClick={adicionarWa} style={btn(C.surface2, { color: C.text, border: `1px solid ${C.border}` })}>
             ➕ Adicionar</button>
-          <button onClick={testarWa} disabled={testandoWa || !cfg.zapiConfigurado || !waDest.length}
-            style={btn("#25d366", { opacity: testandoWa || !cfg.zapiConfigurado || !waDest.length ? 0.5 : 1 })}>
+          <button onClick={testarWa} disabled={testandoWa || !cfg.zapiConfigurado || (!waDest.length && !waGrupos.length)}
+            style={btn("#25d366", { opacity: testandoWa || !cfg.zapiConfigurado || (!waDest.length && !waGrupos.length) ? 0.5 : 1 })}>
             {testandoWa ? "Enviando..." : "📲 Enviar teste"}</button>
+        </div>
+
+        {/* Grupos */}
+        <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span style={{ color: C.text, fontSize: 14, fontWeight: 600, flex: 1 }}>👥 Enviar para um grupo</span>
+            <button onClick={buscarGrupos} disabled={buscandoGrupos || !cfg.zapiConfigurado}
+              style={btn(C.surface2, { color: C.text, border: `1px solid ${C.border}`,
+                opacity: buscandoGrupos || !cfg.zapiConfigurado ? 0.5 : 1 })}>
+              {buscandoGrupos ? "Buscando..." : "🔎 Buscar grupos"}</button>
+          </div>
+          <small style={{ display: "block", color: C.textMuted, fontSize: 11.5, marginTop: 4 }}>
+            O número do sistema precisa participar do grupo. Crie o grupo no celular do sistema (ou adicione o número)
+            e depois clique em Buscar grupos.</small>
+          {disponiveis && disponiveis.length > 0 && (
+            <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
+              {disponiveis.map(g => {
+                const ja = waGrupos.some(x => x.id === g.id);
+                return (
+                  <div key={g.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 12px",
+                    border: `1px dashed ${C.border}`, borderRadius: 8 }}>
+                    <span style={{ color: C.text, fontSize: 13.5, flex: 1 }}>{g.nome}</span>
+                    <button onClick={() => !ja && setWaGrupos([...waGrupos, g])} disabled={ja}
+                      style={btn(ja ? C.surface2 : "#25d366", { padding: "4px 12px", color: ja ? C.textMuted : "#fff",
+                        cursor: ja ? "default" : "pointer" })}>
+                      {ja ? "✓ Adicionado" : "➕ Adicionar"}</button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
         <small style={{ display: "block", color: C.textMuted, fontSize: 11.5, marginTop: 8 }}>
           Depois de adicionar ou remover números, clique em 💾 Salvar (no quadro de destinatários).</small>
